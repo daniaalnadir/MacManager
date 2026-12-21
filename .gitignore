@@ -1,0 +1,11 @@
+.build/
+MacManager.app/
+.DS_Store
+.swiftpm/
+xcuserdata/
+DerivedData/
+*.xcuserstate
+*.p12
+*.p8
+*.mobileprovision
+.env
