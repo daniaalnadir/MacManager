@@ -47,13 +47,17 @@ The [release workflow](.github/workflows/release.yml) tests and builds the unive
 
 ### One-time setup for the maintainer
 
-In GitHub, restrict the `release` environment to tags matching `v*`. Only trusted maintainers should be able to create release tags. From a trusted checkout on a Mac with GitHub CLI authenticated, run
+In GitHub, restrict the `release` environment to tags matching `v*`. Only trusted maintainers should be able to create release tags. In [Settings → Environments → release](https://github.com/daniaalnadir/MacManager/settings/environments), add these environment secrets.
 
-```sh
-./scripts/setup-release-secrets.sh /path/to/developer-id.p12
-```
+| Secret | Value |
+| --- | --- |
+| `DEVELOPER_ID_P12` | Base64 of a password-protected Developer ID Application certificate export including its private key |
+| `DEVELOPER_ID_P12_PASSWORD` | Password used when exporting the .p12 file |
+| `APPLE_TEAM_ID` | Apple Developer team ID matching the signing identity |
+| `APPLE_ID` | Apple Account email for that team |
+| `APPLE_PASSWORD` | [App-specific password](https://support.apple.com/en-us/102654) for notarization |
 
-Use a password-protected export of the **Developer ID Application** certificate with its private key. The script prompts for the export password, Apple Developer team ID, Apple Account email and an [app-specific password](https://support.apple.com/en-us/102654). It sets five [release environment secrets](https://github.com/daniaalnadir/MacManager/settings/environments). They are `DEVELOPER_ID_P12` (base64), `DEVELOPER_ID_P12_PASSWORD`, `APPLE_TEAM_ID`, `APPLE_ID` and `APPLE_PASSWORD`. Keep signing material outside the repository.
+Keep signing material outside the repository. A Developer ID Application identity can sign multiple Mac apps for the same team.
 
 ### Cut a version
 
