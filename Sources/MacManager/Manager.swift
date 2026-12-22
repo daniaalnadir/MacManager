@@ -3,10 +3,19 @@ import SwiftUI
 
 @main struct Manager: App {
   var body: some Scene {
-    Window("MacManager", id: "main") { Dashboard() }
+    Window("MacManager", id: "main") {
+      Dashboard().onAppear {
+        if let icon = AppIcon.image { NSApp.applicationIconImage = icon }
+      }
+    }
       .defaultSize(width: 1100, height: 740)
       .windowStyle(.hiddenTitleBar)
   }
+}
+
+@MainActor private enum AppIcon {
+  static let image = Bundle.main.url(forResource: "MacManagerPulse", withExtension: "icns")
+    .flatMap { NSImage(contentsOf: $0) }
 }
 
 struct Dashboard: View {
@@ -66,8 +75,8 @@ struct Dashboard: View {
     let selected = selection.flatMap { id in visible.first { $0.row?.id == id }?.row }
     VStack(spacing: 16) {
       HStack(spacing: 14) {
-        Image(systemName: "waveform.path.ecg.rectangle.fill").font(.largeTitle).foregroundStyle(
-          .blue)
+        Image(nsImage: AppIcon.image ?? NSApp.applicationIconImage)
+          .resizable().scaledToFit().frame(width: 40, height: 40).accessibilityHidden(true)
         Text("MacManager").font(.title.bold())
         Spacer()
         if page != .performance {
