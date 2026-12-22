@@ -4,9 +4,9 @@
 <key>CFBundleName</key><string>MacManager</string>
 <key>CFBundleIdentifier</key><string>local.daniaal.MacManager</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleIconFile</key><string>MacManager</string>
+<key>CFBundleIconFile</key><string>MacManagerPulse.icns</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleVersion</key><string>4</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict></plist>
