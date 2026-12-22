@@ -40,3 +40,28 @@ Click **Memory** for an estimated breakdown of installed RAM into app memory, wi
 Right-click a device and choose **Shut Down Simulator**. MacManager confirms the device ID, checks that the same instance is still running and uses Xcode’s simctl to stop that device. This interrupts its apps and tests.
 
 **End Task** offers Quit and Force Quit for eligible user-owned tasks. Force quitting may lose unsaved work. MacManager blocks protected services, system accounts, simulator infrastructure and tasks whose identity it cannot verify. A service manager may restart a stopped process.
+
+## Publish a release
+
+The [release workflow](.github/workflows/release.yml) tests and builds the universal app on pull requests to main. Only a push of a stable version tag like `v1.2.3` can run the release job. The tagged commit must be on main. Both bundle version fields use the three numeric components of the tag. Do not use leading zeros.
+
+### One-time setup for the maintainer
+
+In GitHub, restrict the `release` environment to tags matching `v*`. Only trusted maintainers should be able to create release tags. From a trusted checkout on a Mac with GitHub CLI authenticated, run
+
+```sh
+./scripts/setup-release-secrets.sh /path/to/developer-id.p12
+```
+
+Use a password-protected export of the **Developer ID Application** certificate with its private key. The script prompts for the export password, Apple Developer team ID, Apple Account email and an [app-specific password](https://support.apple.com/en-us/102654). It sets five [release environment secrets](https://github.com/daniaalnadir/MacManager/settings/environments). They are `DEVELOPER_ID_P12` (base64), `DEVELOPER_ID_P12_PASSWORD`, `APPLE_TEAM_ID`, `APPLE_ID` and `APPLE_PASSWORD`. Keep signing material outside the repository.
+
+### Cut a version
+
+Choose a new version on an up-to-date main branch. For example, to release 1.2.3, run
+
+```sh
+git tag -a v1.2.3 -m 'MacManager 1.2.3'
+git push origin v1.2.3
+```
+
+The job builds for Intel and Apple silicon, signs with hardened runtime and a secure timestamp, waits for Apple to accept the submission, then staples the ticket. It checks the extracted ZIP with codesign, stapler and Gatekeeper before publishing a [GitHub release](https://github.com/daniaalnadir/MacManager/releases) with generated notes, a universal ZIP and its SHA-256 checksum. Missing credentials or failed verification stop publication. Check the [Actions log](https://github.com/daniaalnadir/MacManager/actions/workflows/release.yml) before retrying a failed run.
