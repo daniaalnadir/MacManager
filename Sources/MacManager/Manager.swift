@@ -41,6 +41,7 @@ struct Dashboard: View {
   private var apps: [Int32: NSRunningApplication] { monitor.apps }
   private var paused: Bool { monitor.paused }
   private var all: Bool { page == .processes }
+  @State private var processIndex = ProcessIndex()
   @State private var query = ""
   @State private var selection: Identity?
   @State private var sort: ProcessColumn? = .cpu
@@ -75,10 +76,7 @@ struct Dashboard: View {
     }
     if !page.isList { return [] }
     if all {
-      return sample.rows.values.filter {
-        query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)
-          || String($0.id.pid).contains(query)
-      }.sorted(by: ordered).map { .process($0, 0) }
+      return processIndex.items(sample.rows,query:query,column:sort,descending:descending,groups:groups)
     }
     return activity.items(open: open, query: query, overrides: searchOverrides, ordered: ordered)
   }

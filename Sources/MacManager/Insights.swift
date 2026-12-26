@@ -155,10 +155,7 @@ struct Insights: View {
   private func ranking(_ title: String, rows: [Row], column: ProcessColumn, count: Int) -> some View
   {
     let groups = CoreGroups(monitor.coreHistory.kinds)
-    let top = rows.compactMap { row -> (Row, Double)? in
-      guard let value = column.value(row, groups: groups), value > 0 else { return nil }
-      return (row, value)
-    }.sorted { $0.1 > $1.1 }.prefix(count)
+    let top = column.leaders(in: rows, groups: groups, limit: count)
     return VStack(alignment: .leading, spacing: 14) {
       HStack {
         Text(title).font(.title3.bold())
@@ -166,7 +163,7 @@ struct Insights: View {
         Image(systemName: "chart.xyaxis.line").foregroundStyle(.secondary)
       }.frame(height: 22)
       if top.isEmpty { Text("No recorded activity").foregroundStyle(.secondary) }
-      ForEach(Array(top), id: \.0.id) { entry in
+      ForEach(top, id: \.0.id) { entry in
         let row = entry.0
         let device = activity.devices.first { $0.id == row.id }
         Button {

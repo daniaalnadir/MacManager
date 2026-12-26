@@ -75,6 +75,24 @@ enum ProcessColumn: String, CaseIterable, Identifiable {
     }
   }
 
+  // Overview and diagnostics only display a handful of rows. Keep ties in input
+  // order and avoid sorting or copying the entire workload list on every refresh.
+  func leaders(in rows: [Row], groups: CoreGroups, limit: Int) -> [(Row, Double)] {
+    guard limit > 0 else { return [] }
+    var top = [(Row, Double)]()
+    top.reserveCapacity(limit)
+    for row in rows {
+      guard let value = value(row, groups: groups), value > 0 else { continue }
+      if top.count == limit {
+        guard value > top[limit - 1].1 else { continue }
+        top.removeLast()
+      }
+      let index = top.firstIndex { $0.1 < value } ?? top.count
+      top.insert((row, value), at: index)
+    }
+    return top
+  }
+
   // Always put missing samples last. Equal values fall back to name and PID.
   func precedes(_ a: Row, _ b: Row, groups: CoreGroups, descending: Bool) -> Bool? {
     let x = value(a, groups: groups)
