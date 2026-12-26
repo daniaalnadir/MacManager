@@ -2,6 +2,7 @@ import SwiftUI
 
 struct Insights: View {
   let monitor: Monitor
+  var compact = false
   private var sample: Sample { monitor.sample }
   private var activity: ActivityGroups { monitor.activity }
   private var workloads: [Row] {
@@ -12,26 +13,50 @@ struct Insights: View {
     let rows = workloads
     ScrollView {
       VStack(spacing: 16) {
-        if monitor.page == .memory {
+        if sample.memory == 0 {
+          ProgressView("Gathering the first readings…").frame(maxWidth: .infinity).padding(28)
+        } else if monitor.page == .memory {
           memory
           ranking("Largest resident workloads", rows: rows, column: .resident, count: 12)
         } else {
-          diagnosis(rows)
+          let stack =
+            compact
+            ? AnyLayout(VStackLayout(spacing: 16))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
           if monitor.page == .overview {
-            HStack(alignment: .top, spacing: 16) {
+            summary(rows)
+            stack {
               ranking("Top CPU workloads", rows: rows, column: .cpu, count: 5)
               breakdown
             }
           } else {
-            HStack(alignment: .top, spacing: 16) {
+            diagnosis
+            stack {
               ranking("Top CPU workloads", rows: rows, column: .cpu, count: 6)
               ranking("Top GPU workloads", rows: rows, column: .gpu, count: 6)
             }
-            memory
           }
         }
       }
     }
+  }
+
+  private func summary(_ rows: [Row]) -> some View {
+    let top = rows.max { $0.cpu < $1.cpu }
+    let verdict =
+      monitor.attention ? monitor.warningReasons.joined(separator: " · ") : monitor.loadSummary
+    return HStack(spacing: 14) {
+      Image(systemName: monitor.attention ? "exclamationmark.triangle.fill" : "waveform.path.ecg")
+        .font(.title2).foregroundStyle(monitor.attention ? Color.orange : Color.blue)
+      VStack(alignment: .leading, spacing: 5) {
+        Text(verdict).font(.headline)
+        if let top, top.cpu > 0 {
+          Text("Top CPU workload · \(top.name) · \(percent(top.cpu))").lineLimit(2).help(top.name)
+        }
+      }
+      Spacer()
+      Button("View diagnostics") { monitor.page = .diagnostics }
+    }.panel()
   }
 
   private var breakdown: some View {
@@ -66,92 +91,85 @@ struct Insights: View {
       Text(sample.pressure.advice)
       RAMSummary(sample: sample)
       Text("RSS includes shared pages. The same memory can appear in several workloads.")
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Color.supportingText)
     }.panel()
   }
 
-  private func diagnosis(_ rows: [Row]) -> some View {
-    let cpu = rows.max { $0.cpu < $1.cpu }
-    let device = activity.devices.max { $0.total.cpu < $1.total.cpu }
-    let gpu = rows.lazy.filter { $0.gpu != nil }.max { ($0.gpu ?? 0) < ($1.gpu ?? 0) }
-    let check = monitor.check
+  private var diagnosis: some View {
     let pressure = sample.pressure
-    let busy = monitor.attention
-    return VStack(alignment: .leading, spacing: 13) {
-      HStack {
-        Label("What’s slowing down my Mac?", systemImage: "waveform.path.ecg").font(.title2.bold())
-        Spacer()
-        if monitor.page == .overview {
-          Button("View diagnostics") { monitor.page = .diagnostics }
-        } else {
-          Button("View history") { monitor.showHistory(.mac) }
+    let check = monitor.check
+    let sim = activity.totals[.simulators]?.cpu ?? 0
+    return VStack(alignment: .leading, spacing: 14) {
+      Text("What’s slowing down my Mac?").font(.title2.bold())
+      Text(
+        monitor.paused
+          ? "Monitoring paused. Resume to check sustained load."
+          : monitor.attention
+            ? "Review the flagged resources first."
+            : check.ready
+              ? "Select a workload below to inspect its history."
+              : "Checking for 10 seconds of sustained load…")
+      ForEach(DiagnosticKind.prioritized(check: check, pressure: pressure), id: \.self) { kind in
+        Divider()
+        switch kind {
+        case .memory:
+          evidence(
+            .memory, "Memory pressure · " + pressure.label, pressure.advice, "View memory",
+            warning: pressure == .critical || pressure == .warning
+          ) { monitor.page = .memory }
+        case .cpu:
+          evidence(
+            .cpu, "CPU · " + (sample.cpu.map(percent) ?? "—"),
+            check.highCPU
+              ? "At least 85% busy for 10 seconds or longer. Pause nonessential work."
+              : "A warning appears after at least 10 seconds at 85% or higher.", "CPU history",
+            warning: check.highCPU
+          ) { monitor.showHistory(.mac) }
+        case .gpu:
+          evidence(
+            .gpu, "GPU · " + (sample.gpu.map(percent) ?? "—"),
+            sample.gpu == nil
+              ? "GPU counters are unavailable."
+              : check.highGPU
+                ? "At least 90% busy for 10 seconds or longer. Check rendering jobs and graphics-heavy apps."
+                : "A warning appears after at least 10 seconds at 90% or higher.", "GPU history",
+            warning: check.highGPU
+          ) { monitor.showHistory(.mac, metric: .gpu) }
         }
       }
-      Divider()
-      if sample.cpu == nil {
-        Text("Gathering the first readings…")
-      } else {
-        if check.highCPU {
-          finding(
-            "cpu",
-            "CPU usage has stayed at 85% or higher for at least 10 seconds. Review busy tasks before starting more work.",
-            .orange)
-        }
-        if check.highGPU {
-          finding(
-            "square.3.layers.3d",
-            "GPU usage has stayed at 90% or higher for at least 10 seconds. Review graphics-heavy apps and rendering jobs.",
-            .orange)
-        }
-        if !busy {
-          finding(
-            check.ready ? "checkmark.circle" : "clock",
-            check.ready
-              ? (check.gpuAvailable
-                ? "No sustained CPU or GPU saturation detected."
-                : "No sustained CPU saturation detected. GPU readings are incomplete.")
-              : "Checking for sustained load over 10 seconds…", check.ready ? .green : .secondary)
-        }
-        finding(
-          "memorychip", "Memory pressure · \(pressure.label). \(pressure.advice)", pressure.color)
-        if let cpu, cpu.cpu >= 1 {
-          finding(
-            "cpu",
-            "\(cpu.name) is the largest measured CPU workload right now at \(percent(cpu.cpu)) of the Mac.",
-            .blue)
-        }
-        if let device, let total = activity.totals[.simulators], total.cpu >= 10 {
-          finding(
-            "iphone",
-            "Simulators use \(percent(total.cpu)) CPU. \(device.device.label) leads at \(percent(device.total.cpu)). Review unused devices in Apps.",
-            .indigo)
-        }
-        if let gpu, let share = gpu.gpu, share >= 15 {
-          finding(
-            "square.3.layers.3d",
-            "\(gpu.name) accounts for an estimated \(percent(share)) GPU usage.", .pink)
-        }
-        if activity.gap >= 10 {
-          finding(
-            "info.circle",
-            "\(percent(activity.gap)) CPU is unattributed. Kernel work and short-lived processes may account for part of it.",
-            .secondary)
-        }
-        if monitor.page == .diagnostics {
-          Text(
-            "These are possible contributors. Sustained flags require consecutive readings. Disk and network transfer rates alone don’t establish a bottleneck."
-          ).font(.callout).foregroundStyle(.secondary)
-        }
+      if sim >= 10, let device = activity.devices.max(by: { $0.total.cpu < $1.total.cpu }) {
+        Divider()
+        evidence(
+          .cpu, "Simulators · " + percent(sim),
+          "\(device.device.label) leads at \(percent(device.total.cpu)). Review unused devices.",
+          "Device history", warning: false
+        ) { monitor.showHistory(.device(device)) }
+      }
+      if activity.gap >= 10 {
+        Divider()
+        Text(
+          "\(percent(activity.gap)) of CPU time is unattributed. Kernel work and short-lived processes can contribute to this difference."
+        ).font(.callout)
       }
     }.panel()
   }
-  private func finding(_ symbol: String, _ text: String, _ color: Color) -> some View {
-    HStack(alignment: .firstTextBaseline, spacing: 10) {
-      Image(systemName: symbol).foregroundStyle(color).frame(width: 20)
-      Text(text).fixedSize(horizontal: false, vertical: true)
+
+  private func evidence(
+    _ metric: Metric, _ title: String, _ detail: String, _ action: String, warning: Bool,
+    perform: @escaping () -> Void
+  ) -> some View {
+    HStack(spacing: 14) {
+      Image(systemName: warning ? "exclamationmark.triangle.fill" : metric.symbol).foregroundStyle(
+        warning ? Color.orange : metric.color
+      ).frame(width: 20).accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(title).font(.headline)
+        Text(detail).font(.callout).fixedSize(horizontal: false, vertical: true)
+      }
+      Spacer()
+      Button(action, action: perform).fixedSize()
     }
   }
-
   private func ranking(_ title: String, rows: [Row], column: ProcessColumn, count: Int) -> some View
   {
     let groups = CoreGroups(monitor.coreHistory.kinds)
@@ -160,12 +178,13 @@ struct Insights: View {
       HStack {
         Text(title).font(.title3.bold())
         Spacer()
-        Image(systemName: "chart.xyaxis.line").foregroundStyle(.secondary)
+        Image(systemName: "chart.xyaxis.line").foregroundStyle(Color.supportingText)
       }.frame(height: 22)
-      if top.isEmpty { Text("No recorded activity").foregroundStyle(.secondary) }
+      if top.isEmpty { Text("No recorded activity").foregroundStyle(Color.supportingText) }
       ForEach(top, id: \.0.id) { entry in
         let row = entry.0
         let device = activity.devices.first { $0.id == row.id }
+        let high = device == nil && row.highRAM
         Button {
           let target =
             device.map(HistoryTarget.device) ?? .row(row, grouped: monitor.apps[row.id.pid] != nil)
@@ -173,7 +192,7 @@ struct Insights: View {
             target, metric: column == .gpu ? .gpu : column == .resident ? .memory : .cpu)
         } label: {
           HStack(spacing: 9) {
-            if let icon = monitor.apps[row.id.pid]?.icon {
+            if let icon = monitor.icons[row.id] {
               Image(nsImage: icon).resizable().frame(width: 24, height: 24)
             } else {
               Image(systemName: device == nil ? "gearshape.2" : "iphone").foregroundStyle(
@@ -182,11 +201,17 @@ struct Insights: View {
             }
             Text(row.name).lineLimit(1).truncationMode(.middle)
             Spacer()
+            if high, let share = row.highRAMShare {
+              RAMWarningBadge(label: "RAM " + share).fixedSize()
+            }
             Text(column == .resident ? bytes(entry.1, memory: true) : percent(entry.1))
-              .monospacedDigit().foregroundStyle(column.color)
-            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
-          }.frame(height: 27).contentShape(Rectangle())
-        }.buttonStyle(.plain).help("View history for " + row.name)
+              .monospacedDigit().foregroundStyle(.primary)
+            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Color.supportingText)
+          }.padding(.horizontal, 7).frame(height: 27).contentShape(
+            Rectangle())
+        }.buttonStyle(.plain).help(
+          "View history for " + row.name + (high ? "\n" + row.ramWarning : "")
+        ).accessibilityHint(high ? row.ramWarning : "View history")
       }
     }.panel()
   }
@@ -195,5 +220,19 @@ extension View {
   fileprivate func panel() -> some View {
     frame(maxWidth: .infinity, alignment: .leading).padding(18).background(
       .background, in: RoundedRectangle(cornerRadius: 16))
+  }
+}
+
+enum DiagnosticKind: CaseIterable {
+  case memory, cpu, gpu
+  static func prioritized(check: LoadCheck, pressure: Pressure) -> [Self] {
+    func flagged(_ kind: Self) -> Bool {
+      switch kind {
+      case .memory: pressure == .critical || pressure == .warning
+      case .cpu: check.highCPU
+      case .gpu: check.highGPU
+      }
+    }
+    return allCases.filter(flagged) + allCases.filter { !flagged($0) }
   }
 }

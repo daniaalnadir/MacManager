@@ -91,6 +91,7 @@ struct LoadCheck {
   var sample = Sample()
   var activity = ActivityGroups(Sample(), names: [:])
   var apps = [Int32: NSRunningApplication]()
+  private(set) var icons = [Identity: NSImage]()
   var coreHistory = CoreHistory()
   var history = [Metric: [Double?]]()
   var archive = ActivityArchive()
@@ -113,6 +114,25 @@ struct LoadCheck {
     }
   }
   var updated: Date?
+  var statusText: String { paused ? "Paused" : sample.cpu == nil ? "Sampling…" : "Live" }
+  var warningReasons: [String] {
+    var reasons = [String]()
+    if sample.pressure == .critical || sample.pressure == .warning {
+      reasons.append("Memory pressure is " + sample.pressure.label.lowercased())
+    }
+    if check.highCPU { reasons.append("Sustained CPU load") }
+    if check.highGPU { reasons.append("Sustained GPU load") }
+    return reasons
+  }
+  var loadSummary: String {
+    if paused { return "Monitoring paused" }
+    if !check.ready { return "Checking for sustained load…" }
+    if !check.gpuAvailable { return "No sustained CPU load. GPU data is incomplete." }
+    if sample.pressure == .unknown {
+      return "No sustained CPU or GPU load. Memory pressure unavailable."
+    }
+    return "No sustained load detected"
+  }
   var attention: Bool {
     sample.pressure == .critical || sample.pressure == .warning || check.highCPU || check.highGPU
   }
@@ -146,6 +166,14 @@ struct LoadCheck {
     sample = next
     updated = now
     coreHistory.append(next.coreLoads)
+    // Fetch app icons once per process lifetime, outside the header click path.
+    // Discard exited processes and never reuse a cached icon for a recycled PID.
+    let active = Set(runningApps.keys.compactMap { next.rows[$0]?.id })
+    if icons.keys.count != active.count || !active.allSatisfy({ icons[$0] != nil }) {
+      var current = [Identity: NSImage]()
+      for id in active { current[id] = icons[id] ?? runningApps[id.pid]?.icon }
+      icons = current
+    }
     apps = runningApps
     activity = grouped
     for m in Metric.allCases {

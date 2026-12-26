@@ -140,8 +140,8 @@ actor Sampler {
   private var lastTime: UInt64 = 0
   private var previous = [Identity: (UInt64, UInt64, Traffic)]()
   private var lastSystem = SystemUsage()
-  private var network: NetworkFeed?
-  func stopNetwork() { network = nil }
+  private var network = NetworkFeed()
+  func stopNetwork() { network = NetworkFeed() }
   private var missing = [Int32](repeating: 0, count: 4096)
   private var buffer = [Usage](repeating: Usage(), count: 4096)
 
@@ -152,7 +152,7 @@ actor Sampler {
   }
 
   func sample() -> Sample {
-    if network?.healthy != true { network = NetworkFeed() }
+    let request = NetworkRequest()
     let now = mach_absolute_time()
     var scale = mach_timebase_info_data_t()
     mach_timebase_info(&scale)
@@ -189,7 +189,7 @@ actor Sampler {
     frame.rows.reserveCapacity(Int(count + missingCount))
     var next = [Identity: (UInt64, UInt64, Traffic)]()
     next.reserveCapacity(Int(count))
-    let net = network?.report
+    let net = network.rates(request?.finish(), seconds: seconds)
     if net != nil { frame.network = Traffic() }
     for var u in buffer.prefix(Int(count)) {
       let id = Identity(pid: u.pid, start: u.start)
@@ -210,7 +210,7 @@ actor Sampler {
             elapsed: elapsed)
         }
         row.disk = disk.rate(from: oldDisk, seconds: seconds)
-        if let net, u.start <= net.start, let rate = net.rates[u.pid] {
+        if let rate = net?[u.pid] {
           row.network = rate
         }
       }

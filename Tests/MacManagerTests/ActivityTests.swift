@@ -45,10 +45,10 @@ private func fixture() -> ActivityGroups {
   let a = fixture()
   let index = OutlineIndex()
   let order = TableOrder(column: .cpu, descending: true, groups: CoreGroups([]))
-  #expect(a.items(open: [], query: "", index: index, order: order).count == 5)
-  let open: Set<ActivityItem.Key> = [.group(.simulators), .device(Identity(pid: 4, start: 1))]
+  #expect(a.items(open: [], query: "", index: index, order: order).count == 3)
+  let open: Set<ActivityItem.Key> = [.group(.apps), .device(Identity(pid: 4, start: 1))]
   let items = a.items(open: open, query: "", index: index, order: order)
-  #expect(items.compactMap { $0.row?.id.pid } == [5, 6, 4])
+  #expect(items.compactMap { $0.row?.id.pid } == [5, 6, 4, 2])
   #expect(Set(items.map(\.id)).count == items.count)
   let search = a.items(open: [], query: "renderer", index: index, order: order)
   #expect(search.compactMap { $0.row?.id.pid } == [6])
@@ -112,4 +112,42 @@ private func fixture() -> ActivityGroups {
   helper.resident = nil
   #expect(Row.total([app, helper], name: "App").resident == nil)
   #expect(ProcessColumn.resident.precedes(helper, app, groups: groups, descending: false) == false)
+}
+
+@Test func sortingKeepsSectionsFixedAndOrdersChildren() {
+  let activity = fixture()
+  let index = OutlineIndex()
+  for descending in [true, false, true] {
+    let order = TableOrder(column: .cpu, descending: descending, groups: CoreGroups([]))
+    let rows = activity.items(
+      open: ActivityGroups.initiallyOpen, query: "", index: index, order: order)
+    let sections = rows.compactMap { item -> Row? in
+      guard case .group(_, let total, true) = item else { return nil }
+      return total
+    }
+    #expect(sections.map(\.name) == ["Apps", "Background processes", "macOS processes"])
+    #expect(sections.map(\.cpu) == [31, 6, 9])
+    #expect(sections.reduce(0) { $0 + $1.cpu } + activity.gap == 60)
+    #expect(activity.sectionCount(.apps) == 3)
+    let appRows = rows.dropFirst().prefix(3).map(\.id)
+    let expected: [ActivityItem.Key] = [
+      .device(Identity(pid: 4, start: 1)), .device(Identity(pid: 7, start: 1)),
+      .process(Identity(pid: 2, start: 1)),
+    ]
+    #expect(appRows == (descending ? expected : Array(expected.reversed())))
+    #expect(rows.compactMap(\.row).map(\.id.pid).count == 5)
+  }
+}
+
+@Test func manualCollapseAndSearchAreIndependent() {
+  let a = fixture()
+  let index = OutlineIndex()
+  let order = TableOrder(column: .cpu, descending: true, groups: CoreGroups([]))
+  let open = ActivityGroups.initiallyOpen.subtracting([.group(.apps)])
+  let before = a.items(open: open, query: "", index: index, order: order)
+  #expect(!before.contains { $0.id == .device(Identity(pid: 4, start: 1)) })
+  let results = a.items(open: open, query: "renderer", index: index, order: order)
+  #expect(results.compactMap(\.row).map(\.id.pid) == [6])
+  #expect(a.items(open: open, query: "", index: index, order: order).map(\.id) == before.map(\.id))
+  #expect(a.items(open: open, query: "iOS Simulators", index: index, order: order).count == 3)
 }
