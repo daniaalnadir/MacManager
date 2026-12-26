@@ -26,8 +26,18 @@ struct SystemCounters {
     return minutes * 60 + seconds
   }
 
-  mutating func supplement(_ sample: inout Sample, interval: Double, gpu: [Int32: Double]) {
-    let output = processList(["-A", "-o", "uid=,pid=,ppid=,time=,lstart=,rss=,ucomm="])
+  mutating func supplement(
+    _ sample: inout Sample, interval: Double, gpu: [Int32: Double], missing: ArraySlice<Int32>
+  ) {
+    guard !missing.isEmpty else {
+      previous.removeAll()
+      return
+    }
+    // Only query tasks unavailable through libproc. Fall back to the full list if
+    // a large PID list could exceed the command-line length limit.
+    let filter =
+      missing.count < 4096 ? ["-p", missing.map(String.init).joined(separator: ",")] : ["-A"]
+    let output = processList(filter + ["-o", "uid=,pid=,ppid=,time=,lstart=,rss=,ucomm="])
     var next = [Identity: Double]()
     for line in output.split(separator: "\n") {
       let fields = line.split(maxSplits: 10, whereSeparator: { $0 == " " || $0 == "\t" })

@@ -16,7 +16,8 @@ int ownedExecutable(int pid, char *buffer, int size) {
     return proc_pidpath(pid, buffer, size);
 }
 
-int processes(Usage *buffer, int capacity) {
+int processes(Usage *buffer, int capacity, int *missing, int *missingCount) {
+    *missingCount = 0;
     int *ids = calloc(capacity, sizeof(int));
     if (!ids) return 0;
     int n = proc_listallpids(ids, capacity * sizeof(int)), count = 0;
@@ -28,10 +29,14 @@ int processes(Usage *buffer, int capacity) {
         if (proc_pid_rusage(pid, RUSAGE_INFO_V6, (rusage_info_t *)&r) == 0) {
             performance = r.ri_user_ptime + r.ri_system_ptime;
         } else if (proc_pid_rusage(pid, RUSAGE_INFO_V2, (rusage_info_t *)&r)) {
+            missing[(*missingCount)++] = pid;
             continue;
         }
         struct proc_bsdshortinfo b;
-        if (proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &b, sizeof b) != sizeof b) continue;
+        if (proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &b, sizeof b) != sizeof b) {
+            missing[(*missingCount)++] = pid;
+            continue;
+        }
         Usage *u = &buffer[count++];
         *u = (Usage){pid, b.pbsi_ppid, b.pbsi_uid < 500, r.ri_proc_start_abstime,
             r.ri_user_time + r.ri_system_time, r.ri_phys_footprint, r.ri_resident_size,

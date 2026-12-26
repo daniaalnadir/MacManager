@@ -14,6 +14,16 @@ open MacManager.app
 
 The script builds a release app and signs it locally. It does not notarize or distribute the app. Tests include read-only live sampling and do not stop any processes or simulators.
 
+## Monitoring
+
+The sidebar opens on **Overview**. Its workload rankings link to history. **Diagnostics** flags CPU usage at or above 85% and GPU usage at or above 90% after at least 10 seconds of consecutive high readings. It also points out busy simulators, the current top contributors and CPU usage that could not be attributed to a task. These observations help identify possible causes of a slowdown.
+
+**Memory** reports the macOS memory pressure level separately from RAM occupancy. Green means normal, amber means elevated and red means critical. Unsupported readings are shown as unavailable.
+
+**History** covers the past five minutes, hour or day. Choose the Mac, a group, an app or a simulator, or right-click an individual process and choose **View History**. Hover over a chart to read a timestamp and value. The Mac memory chart uses estimated physical memory in use. Workload charts use resident memory. Older readings are sampled less frequently, so brief peaks can be missed. Averages and peaks describe the displayed samples. History starts at launch, stays in memory for up to 24 hours and is discarded when you clear it or quit.
+
+The **menu bar** shows CPU, RAM and GPU percentages. Click it for live graphs, pressure, pause and resume, or switch to CPU-only compact mode. With MacManager active, press Shift-Command-M to toggle the panel. Closing the dashboard leaves monitoring active. Use **Quit** to stop it.
+
 ## Find a workload
 
 - **Apps** groups processes into Applications, iOS Simulators, Background Services and macOS System. Expand a simulator to see its processes. Short device IDs distinguish simulators with the same name.

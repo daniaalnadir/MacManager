@@ -1,0 +1,158 @@
+import SwiftUI
+
+enum SectionPage: String, CaseIterable, Identifiable {
+  case overview = "Overview"
+  case apps = "Apps"
+  case processes = "All Processes"
+  case performance = "Performance"
+  case memory = "Memory"
+  case history = "History"
+  case diagnostics = "Diagnostics"
+  var id: Self { self }
+  var isList: Bool { self == .apps || self == .processes }
+  var icon: String {
+    switch self {
+    case .overview: "square.grid.2x2"
+    case .apps: "macwindow.on.rectangle"
+    case .processes: "list.bullet.rectangle"
+    case .performance: "cpu"
+    case .memory: "memorychip"
+    case .history: "clock.arrow.circlepath"
+    case .diagnostics: "waveform.path.ecg"
+    }
+  }
+}
+
+enum Pressure: Int, Sendable {
+  case unknown = 0
+  case normal = 1
+  case warning = 2
+  case critical = 4
+  static func read() -> Self {
+    var level: Int32 = 0
+    var length = MemoryLayout.size(ofValue: level)
+    guard sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &length, nil, 0) == 0 else {
+      return .unknown
+    }
+    return Self(rawValue: Int(level)) ?? .unknown
+  }
+  var label: String {
+    switch self {
+    case .unknown: "Unavailable"
+    case .normal: "Normal"
+    case .warning: "Elevated"
+    case .critical: "Critical"
+    }
+  }
+  var color: Color {
+    switch self {
+    case .unknown: .secondary
+    case .normal: .green
+    case .warning: .orange
+    case .critical: .red
+    }
+  }
+  var advice: String {
+    switch self {
+    case .unknown: "macOS did not report a pressure level."
+    case .normal: "macOS is meeting current memory demand. High RAM use alone is normal."
+    case .warning:
+      "Memory is under pressure. Review large workloads and close ones you no longer need."
+    case .critical:
+      "Memory is critically constrained. Save your work and close unused apps or simulators."
+    }
+  }
+}
+
+struct LoadCheck {
+  private var recent: [(Date, Double, Double?)] = []
+  mutating func update(_ sample: Sample, at date: Date) {
+    guard let cpu = sample.cpu else {
+      recent = []
+      return
+    }
+    if let last = recent.last, !(0...5).contains(date.timeIntervalSince(last.0)) { recent = [] }
+    recent.append((date, cpu, sample.gpu))
+    recent.removeAll { date.timeIntervalSince($0.0) > 15 }
+  }
+  var ready: Bool {
+    guard let first = recent.first, let last = recent.last else { return false }
+    return last.0.timeIntervalSince(first.0) >= 10
+  }
+  var gpuAvailable: Bool { recent.allSatisfy { $0.2 != nil } }
+  var highCPU: Bool { ready && recent.allSatisfy { $0.1 >= 85 } }
+  var highGPU: Bool { ready && recent.allSatisfy { ($0.2 ?? 0) >= 90 } }
+}
+
+@MainActor @Observable final class Monitor {
+  private let sampler = Sampler()
+  var sample = Sample()
+  var activity = ActivityGroups(Sample(), names: [:])
+  var apps = [Int32: NSRunningApplication]()
+  var coreHistory = CoreHistory()
+  var history = [Metric: [Double?]]()
+  var archive = ActivityArchive()
+  var check = LoadCheck()
+  var compact = UserDefaults.standard.bool(forKey: "compactMenu") {
+    didSet { UserDefaults.standard.set(compact, forKey: "compactMenu") }
+  }
+  var page: SectionPage = .overview
+  var historyMetric: Metric = .cpu
+  var historyRange: TimeRange = .minutes
+  var target: HistoryTarget = .mac
+  var paused = false {
+    didSet {
+      if paused {
+        check = LoadCheck()
+        archive.interrupt()
+      }
+    }
+  }
+  var updated: Date?
+  var attention: Bool {
+    sample.pressure == .critical || sample.pressure == .warning || check.highCPU || check.highGPU
+  }
+  @ObservationIgnored private var loop: Task<Void, Never>?
+
+  func start() {
+    guard loop == nil else { return }
+    loop = Task { [weak self] in
+      while !Task.isCancelled {
+        if let self, !self.paused { await self.refresh() }
+        try? await Task.sleep(for: .seconds(1))
+      }
+    }
+  }
+
+  func refresh(force: Bool = false) async {
+    let runningApps = Dictionary(
+      NSWorkspace.shared.runningApplications.filter {
+        $0.activationPolicy == .regular && $0.processIdentifier > 0
+      }.map { ($0.processIdentifier, $0) }, uniquingKeysWith: { a, _ in a })
+    let (next, grouped) = await sampler.groupedSample(
+      names: runningApps.compactMapValues { $0.localizedName })
+    guard !paused || force else { return }
+    let now = Date()
+    if let updated, now.timeIntervalSince(updated) > 5 {
+      history.removeAll()
+      coreHistory = CoreHistory()
+      archive.interrupt()
+    }
+    sample = next
+    updated = now
+    coreHistory.append(next.coreLoads)
+    apps = runningApps
+    activity = grouped
+    for m in Metric.allCases {
+      history[m] = Array(((history[m] ?? []) + [m.value(next)]).suffix(60))
+    }
+    check.update(next, at: now)
+    archive.record(next, groups: activity, at: now)
+  }
+
+  func showHistory(_ target: HistoryTarget, metric: Metric = .cpu) {
+    historyMetric = metric
+    self.target = target
+    page = .history
+  }
+}

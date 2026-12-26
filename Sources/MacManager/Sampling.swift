@@ -41,6 +41,7 @@ struct Row: Identifiable, Sendable {
 }
 
 struct Sample: Sendable {
+  var pressure: Pressure = .unknown
   var rows = [Int32: Row]()
   var devices = [Int32: SimulatorDevice]()
   var coreLoads: [Double?] = []
@@ -115,7 +116,14 @@ actor Sampler {
   private var previous = [Identity: (UInt64, UInt64, Traffic)]()
   private var lastSystem = SystemUsage()
   private var lastNet: [Int32: Traffic]?
+  private var missing = [Int32](repeating: 0, count: 4096)
   private var buffer = [Usage](repeating: Usage(), count: 4096)
+
+  // Group large process trees on the sampler actor, off the SwiftUI main actor.
+  func groupedSample(names: [Int32: String]) -> (Sample, ActivityGroups) {
+    let next = sample()
+    return (next, ActivityGroups(next, names: names))
+  }
 
   func sample() -> Sample {
     let net = networkCounters()
@@ -131,6 +139,7 @@ actor Sampler {
     let busy = Double(sys.busy &- lastSystem.busy)
     let total = busy + Double(sys.idle &- lastSystem.idle)
     var frame = Sample(
+      pressure: Pressure.read(),
       cpu: lastTime > 0 && total > 0 ? busy * 100 / total : nil,
       wired: Double(sys.wired), compressed: Double(sys.compressed),
       swap: sys.swap == .max ? nil : Double(sys.swap),
@@ -142,12 +151,16 @@ actor Sampler {
     frame.coreLoads = loads(current, previous: lastCores)
     lastCores = current
     if net != nil && lastNet != nil { frame.network = Traffic() }
-    var count = processes(&buffer, Int32(buffer.count))
-    while count == buffer.count && buffer.count < 131072 {
-      buffer += [Usage](repeating: Usage(), count: buffer.count)
-      count = processes(&buffer, Int32(buffer.count))
+    var missingCount: Int32 = 0
+    var count = processes(&buffer, Int32(buffer.count), &missing, &missingCount)
+    while Int(count + missingCount) >= buffer.count && buffer.count < 131072 {
+      buffer = [Usage](repeating: Usage(), count: buffer.count * 2)
+      missing = [Int32](repeating: 0, count: buffer.count)
+      count = processes(&buffer, Int32(buffer.count), &missing, &missingCount)
     }
+    frame.rows.reserveCapacity(Int(count + missingCount))
     var next = [Identity: (UInt64, UInt64, Traffic)]()
+    next.reserveCapacity(Int(count))
     for var u in buffer.prefix(Int(count)) {
       let id = Identity(pid: u.pid, start: u.start)
       let name = withUnsafeBytes(of: &u.name) {
@@ -175,7 +188,8 @@ actor Sampler {
       if let sum = frame.network { frame.network = sum + row.network }
       frame.rows[u.pid] = row
     }
-    systemCounters.supplement(&frame, interval: seconds, gpu: shares)
+    systemCounters.supplement(
+      &frame, interval: seconds, gpu: shares, missing: missing.prefix(Int(missingCount)))
     frame.devices = catalog.devices(in: frame.rows)
     lastTime = now
     previous = next

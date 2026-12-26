@@ -2,32 +2,44 @@ import Stats
 import SwiftUI
 
 @main struct Manager: App {
+  @State private var monitor = Monitor()
+  @NSApplicationDelegateAdaptor(StatusController.self) private var status
+  @Environment(\.openWindow) private var openWindow
   var body: some Scene {
     Window("MacManager", id: "main") {
-      Dashboard().onAppear {
+      Dashboard(monitor: monitor).onAppear {
+        status.install(monitor) {
+          openWindow(id: "main")
+          NSApp.activate(ignoringOtherApps: true)
+        }
+        monitor.start()
         if let icon = AppIcon.image { NSApp.applicationIconImage = icon }
       }
     }
-      .defaultSize(width: 1100, height: 740)
-      .windowStyle(.hiddenTitleBar)
+    .defaultSize(width: 1280, height: 800)
+    .windowStyle(.hiddenTitleBar)
+    .commands {
+      CommandGroup(after: .windowArrangement) {
+        Button("Show Menu Bar Monitor") { status.toggle() }.keyboardShortcut(
+          "m", modifiers: [.command, .shift])
+      }
+    }
   }
 }
 
-@MainActor private enum AppIcon {
+@MainActor enum AppIcon {
   static let image = Bundle.main.url(forResource: "MacManagerPulse", withExtension: "icns")
     .flatMap { NSImage(contentsOf: $0) }
 }
 
 struct Dashboard: View {
-  @State private var sampler = Sampler()
-  @State private var sample = Sample()
-  @State private var history = [Metric: [Double?]]()
-  @State private var apps = [Int32: NSRunningApplication]()
-  @State private var paused = false
+  @Bindable var monitor: Monitor
   @State private var expanded: Metric?
-  enum Page { case apps, processes, performance }
-  @State private var page: Page = .apps
-  @State private var coreHistory = CoreHistory()
+  @State private var sidebar = true
+  private var page: SectionPage { monitor.page }
+  private var sample: Sample { monitor.sample }
+  private var apps: [Int32: NSRunningApplication] { monitor.apps }
+  private var paused: Bool { monitor.paused }
   private var all: Bool { page == .processes }
   @State private var query = ""
   @State private var selection: Identity?
@@ -52,13 +64,16 @@ struct Dashboard: View {
   }
 
   private func items(_ activity: ActivityGroups, groups: CoreGroups) -> [ActivityItem] {
+    let sort = self.sort
+    let descending = self.descending
+    let query = self.query
     func ordered(_ a: Row, _ b: Row) -> Bool {
       if let result = sort?.precedes(a, b, groups: groups, descending: descending) { return result }
       let cmp = a.name.localizedCaseInsensitiveCompare(b.name)
       if cmp == .orderedSame { return a.id.pid < b.id.pid }
       return sort == nil && descending ? cmp == .orderedDescending : cmp == .orderedAscending
     }
-    if page == .performance { return [] }
+    if !page.isList { return [] }
     if all {
       return sample.rows.values.filter {
         query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)
@@ -69,211 +84,218 @@ struct Dashboard: View {
   }
 
   var body: some View {
-    let activity = ActivityGroups(sample, names: apps.compactMapValues { $0.localizedName })
-    let groups = CoreGroups(coreHistory.kinds)
+    let activity = monitor.activity
+    let groups = CoreGroups(monitor.coreHistory.kinds)
     let visible = items(activity, groups: groups)
     let selected = selection.flatMap { id in visible.first { $0.row?.id == id }?.row }
-    VStack(spacing: 16) {
-      HStack(spacing: 14) {
-        Image(nsImage: AppIcon.image ?? NSApp.applicationIconImage)
-          .resizable().scaledToFit().frame(width: 40, height: 40).accessibilityHidden(true)
-        Text("MacManager").font(.title.bold())
-        Spacer()
-        if page != .performance {
-          HStack {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search by name or PID", text: $query).textFieldStyle(.plain).focused(
-              $searching)
-            if !query.isEmpty {
-              Button {
-                query = ""
-              } label: {
-                Image(systemName: "xmark.circle.fill")
-              }.buttonStyle(.plain)
-            }
-          }.padding(8).frame(width: 235).background(.background, in: Capsule())
-        }
-        Button {
-          paused.toggle()
-        } label: {
-          Label(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill")
-        }.controlSize(.large)
-        if page != .performance {
-          Button("End Task…") { pending = selected }.controlSize(.large).disabled(
-            selected == nil || selected.flatMap(TaskPolicy.reason) != nil
-          )
-          .help(selected.flatMap(TaskPolicy.reason) ?? "End the selected task")
-        }
+    HStack(spacing: 0) {
+      if sidebar {
+        SidePanel(monitor: monitor)
+        Divider()
       }
-      HStack(spacing: 12) {
-        ForEach(Metric.allCases) { m in
+      VStack(spacing: 16) {
+        HStack(spacing: 14) {
           Button {
-            expanded = expanded == m ? nil : m
+            sidebar.toggle()
           } label: {
-            Tile(metric: m, sample: sample, history: history[m] ?? [], expanded: expanded == m)
-          }.buttonStyle(.plain).help(m.detail(sample))
-        }
-      }
-      if let m = expanded {
-        VStack(alignment: .leading) {
-          HStack {
-            Text(m.detail(sample))
-            Spacer()
-            Text("Last 60 samples").foregroundStyle(.secondary)
+            Image(systemName: "sidebar.left")
+          }.buttonStyle(.plain).help("Toggle sidebar").accessibilityLabel("Toggle sidebar")
+          Text(page.rawValue).font(.title.bold())
+          Spacer()
+          Circle().fill(paused ? .orange : .green).frame(width: 7, height: 7)
+          Text(paused ? "Paused" : sample.cpu == nil ? "Sampling…" : "Live").foregroundStyle(
+            .secondary)
+          if page.isList {
+            HStack {
+              Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+              TextField("Search by name or PID", text: $query).textFieldStyle(.plain).focused(
+                $searching)
+              if !query.isEmpty {
+                Button {
+                  query = ""
+                } label: {
+                  Image(systemName: "xmark.circle.fill")
+                }.buttonStyle(.plain)
+              }
+            }.padding(8).frame(width: 235).background(.background, in: Capsule())
           }
-          if m == .memory { RAMSummary(sample: sample) }
-          Trend(points: history[m] ?? [], metric: m).frame(height: m == .memory ? 44 : 85)
-        }.padding().background(.background, in: RoundedRectangle(cornerRadius: 14))
-      }
-      HStack {
-        Picker("Show", selection: $page) {
-          Text("Apps").tag(Page.apps)
-          Text("All Processes").tag(Page.processes)
-          Text("Performance").tag(Page.performance)
-        }.labelsHidden().pickerStyle(.segmented).frame(width: 315)
-        Spacer()
-        if page == .apps {
-          Button(open.isEmpty ? "Expand groups" : "Collapse all") {
-            open = open.isEmpty ? Set(ActivityGroup.allCases.map { .group($0) }) : []
-            selection = nil
-          }.disabled(!query.isEmpty)
+          Button {
+            monitor.paused.toggle()
+          } label: {
+            Label(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill")
+          }.controlSize(.large)
+          if page.isList {
+            Button("End Task…") { pending = selected }.controlSize(.large).disabled(
+              selected == nil || selected.flatMap(TaskPolicy.reason) != nil
+            )
+            .help(selected.flatMap(TaskPolicy.reason) ?? "End the selected task")
+          }
         }
-        CPUBreakdown(sample: sample, gap: activity.gap)
-        Spacer()
-        Circle().fill(paused ? .orange : .green).frame(width: 7, height: 7)
-        Text(paused ? "Paused" : sample.cpu == nil ? "Sampling…" : "Live").foregroundStyle(
-          .secondary)
-      }
-      if page == .performance {
-        Performance(history: coreHistory)
-      } else {
-        VStack(spacing: 0) {
-          HStack(spacing: 8) {
-            header(nil).frame(maxWidth: .infinity, alignment: .leading)
-            ForEach(ProcessColumn.allCases) { m in
-              header(m).frame(width: m.columnWidth, alignment: .trailing)
+        if page != .history {
+          HStack(spacing: 12) {
+            ForEach(Metric.allCases) { m in
+              Button {
+                expanded = expanded == m ? nil : m
+              } label: {
+                Tile(
+                  metric: m, sample: sample, history: monitor.history[m] ?? [],
+                  expanded: expanded == m)
+              }.buttonStyle(.plain).help(m.detail(sample))
             }
-          }.padding(.horizontal, 16).frame(height: 38)
-          Divider()
-          ScrollView {
-            LazyVStack(spacing: 0) {
-              ForEach(visible) { item in
-                switch item {
-                case .group(let group, let total, let expanded):
-                  GroupLine(
-                    group: group, total: total, expanded: expanded, frame: sample, groups: groups,
-                    memberCount: activity.members[group]?.count
-                  ) { toggle(item.id) }
-                case .device(let device, let expanded):
-                  GroupLine(
-                    group: .simulators, total: device.total, expanded: expanded, frame: sample,
-                    groups: groups, device: true
-                  ) { toggle(item.id) }
-                  .contextMenu {
-                    if let root = sample.rows[device.id.pid] {
-                      simulatorMenu(ShutdownTarget(root: root, device: device.device))
+          }
+          if let m = expanded {
+            VStack(alignment: .leading) {
+              HStack {
+                Text(m.detail(sample))
+                Spacer()
+                Text("Last 60 samples").foregroundStyle(.secondary)
+              }
+              if m == .memory { RAMSummary(sample: sample) }
+              Trend(points: monitor.history[m] ?? [], metric: m).frame(
+                height: m == .memory ? 44 : 85)
+            }.padding().background(.background, in: RoundedRectangle(cornerRadius: 14))
+          }
+        }
+        if page.isList {
+          HStack {
+            if page == .apps {
+              Button(open.isEmpty ? "Expand groups" : "Collapse all") {
+                open = open.isEmpty ? Set(ActivityGroup.allCases.map { .group($0) }) : []
+                selection = nil
+              }.disabled(!query.isEmpty)
+            }
+            CPUBreakdown(sample: sample, gap: activity.gap)
+            Spacer()
+          }
+          VStack(spacing: 0) {
+            HStack(spacing: 8) {
+              header(nil).frame(maxWidth: .infinity, alignment: .leading)
+              ForEach(ProcessColumn.allCases) { m in
+                header(m).frame(width: m.columnWidth, alignment: .trailing)
+              }
+            }.padding(.horizontal, 16).frame(height: 38)
+            Divider()
+            ScrollView {
+              LazyVStack(spacing: 0) {
+                ForEach(visible) { item in
+                  switch item {
+                  case .group(let group, let total, let expanded):
+                    GroupLine(
+                      group: group, total: total, expanded: expanded, frame: sample, groups: groups,
+                      memberCount: activity.members[group]?.count
+                    ) { toggle(item.id) }
+                  case .device(let device, let expanded):
+                    GroupLine(
+                      group: .simulators, total: device.total, expanded: expanded, frame: sample,
+                      groups: groups, device: true
+                    ) { toggle(item.id) }
+                    .contextMenu {
+                      Button("View History") { monitor.showHistory(.device(device)) }
+                      if let root = sample.rows[device.id.pid] {
+                        simulatorMenu(ShutdownTarget(root: root, device: device.device))
+                      }
                     }
-                  }
-                case .note(_, let message):
-                  Text(message).font(.callout).foregroundStyle(.secondary).frame(
-                    maxWidth: .infinity, alignment: .leading
-                  ).padding(14)
-                case .process(let row, let depth):
-                  ProcessLine(
-                    row: row, icon: apps[row.id.pid]?.icon, selected: selection == row.id,
-                    frame: sample, groups: groups, depth: depth
-                  )
-                  .onTapGesture { selection = row.id }
-                  .contextMenu {
-                    if let device = sample.devices[row.id.pid] {
-                      simulatorMenu(ShutdownTarget(root: row, device: device))
-                    } else if let reason = TaskPolicy.reason(row) {
-                      Label(reason, systemImage: "lock.fill")
-                      Button("End Task…") {}.disabled(true)
-                    } else {
-                      Button("End Task…") { pending = row }
+                  case .note(_, let message):
+                    Text(message).font(.callout).foregroundStyle(.secondary).frame(
+                      maxWidth: .infinity, alignment: .leading
+                    ).padding(14)
+                  case .process(let row, let depth):
+                    ProcessLine(
+                      row: row, icon: apps[row.id.pid]?.icon, selected: selection == row.id,
+                      frame: sample, groups: groups, depth: depth
+                    )
+                    .onTapGesture { selection = row.id }
+                    .contextMenu {
+                      Button("View History") {
+                        monitor.showHistory(.row(row, grouped: !all && apps[row.id.pid] != nil))
+                      }
+                      Divider()
+                      if let device = sample.devices[row.id.pid] {
+                        simulatorMenu(ShutdownTarget(root: row, device: device))
+                      } else if let reason = TaskPolicy.reason(row) {
+                        Label(reason, systemImage: "lock.fill")
+                        Button("End Task…") {}.disabled(true)
+                      } else {
+                        Button("End Task…") { pending = row }
+                      }
                     }
                   }
                 }
               }
-            }
-          }.overlay {
-            if visible.isEmpty {
-              Text(sample.cpu == nil ? "Reading processes…" : "No matching processes")
-                .foregroundStyle(.secondary)
-            }
-          }
-        }.background(.background, in: RoundedRectangle(cornerRadius: 16)).clipShape(
-          RoundedRectangle(cornerRadius: 16))
-        if let selected {
-          CoreDetail(row: selected, groups: groups) { selection = nil }
-        } else {
-          Text(
-            all
-              ? "\(visible.count) processes shown • Select a row for its CPU time split."
-              : query.isEmpty
-                ? "Right-click a simulator to shut it down or a process to end it. Protected services stay locked."
-                : "Group totals include all members, even when search hides some rows."
-          )
-          .font(.caption).foregroundStyle(.secondary)
-        }
-      }
-    }.padding(.horizontal, 22).padding(.bottom, 16).padding(.top, 8)
-      .frame(minWidth: 1040, minHeight: 630)
-      .background(Color(nsColor: .windowBackgroundColor))
-      .background(Button("Find") { searching = true }.keyboardShortcut("f").hidden())
-      .onChange(of: query) { searchOverrides = [] }
-      .onChange(of: page) { selection = nil }
-      .task {
-        while !Task.isCancelled {
-          if !paused {
-            let next = await sampler.sample()
-            if !paused {
-              sample = next
-              coreHistory.append(next.coreLoads)
-              apps = Dictionary(
-                uniqueKeysWithValues: NSWorkspace.shared.runningApplications.filter {
-                  $0.activationPolicy == .regular && $0.processIdentifier > 0
-                }.map { ($0.processIdentifier, $0) })
-              for m in Metric.allCases {
-                history[m] = Array(((history[m] ?? []) + [m.value(next)]).suffix(60))
+            }.overlay {
+              if visible.isEmpty {
+                Text(sample.cpu == nil ? "Reading processes…" : "No matching processes")
+                  .foregroundStyle(.secondary)
               }
             }
+          }.background(.background, in: RoundedRectangle(cornerRadius: 16)).clipShape(
+            RoundedRectangle(cornerRadius: 16))
+          if let selected {
+            CoreDetail(row: selected, groups: groups) { selection = nil }
+          } else {
+            Text(
+              all
+                ? "\(visible.count) processes shown • Select a row for its CPU time split."
+                : query.isEmpty
+                  ? "Right-click a simulator to shut it down or a process to end it. Protected services stay locked."
+                  : "Group totals include all members, even when search hides some rows."
+            )
+            .font(.caption).foregroundStyle(.secondary)
           }
-          try? await Task.sleep(for: .seconds(1))
+        } else {
+          switch page {
+          case .performance: Performance(history: monitor.coreHistory)
+          case .history: HistoryPage(monitor: monitor)
+          case .overview, .diagnostics, .memory: Insights(monitor: monitor)
+          default: EmptyView()
+          }
         }
-      }
-      .alert(
-        "End \(pending?.name ?? "")?",
-        isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
-        presenting: pending
-      ) { row in
-        Button("Quit") { end(row, force: false) }
-        Button("Force Quit", role: .destructive) { end(row, force: true) }
-        Button("Cancel", role: .cancel) {}
-      } message: { row in
-        Text("PID \(row.id.pid) • Force quitting can lose unsaved changes.")
-      }
-      .alert(
-        "Shut down \(shutdownTarget?.device.label ?? "simulator")?",
-        isPresented: Binding(
-          get: { shutdownTarget != nil }, set: { if !$0 { shutdownTarget = nil } }),
-        presenting: shutdownTarget
-      ) { target in
-        Button("Shut Down", role: .destructive) { shutDown(target) }
-        Button("Cancel", role: .cancel) {}
-      } message: { target in
-        Text(
-          "This stops running apps and tests on this simulator only. Unsaved changes may be lost.\n\nDevice ID  \(target.device.udid)"
-        )
-      }
-      .alert(
-        "Action unavailable", isPresented: Binding(get: { error != nil }, set: { _ in error = nil })
-      ) {
-        Button("OK") {}
-      } message: {
-        Text(error ?? "")
-      }
+      }.padding(.horizontal, 22).padding(.bottom, 16).padding(.top, 8)
+        .frame(minWidth: 1040, minHeight: 650)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+    .background(
+      Button("Find") {
+        if !page.isList { monitor.page = .processes }
+        searching = true
+      }.keyboardShortcut("f").hidden()
+    )
+    .onChange(of: query) { searchOverrides = [] }
+    .onChange(of: page) {
+      selection = nil
+      expanded = nil
+    }
+    .alert(
+      "End \(pending?.name ?? "")?",
+      isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+      presenting: pending
+    ) { row in
+      Button("Quit") { end(row, force: false) }
+      Button("Force Quit", role: .destructive) { end(row, force: true) }
+      Button("Cancel", role: .cancel) {}
+    } message: { row in
+      Text("PID \(row.id.pid) • Force quitting can lose unsaved changes.")
+    }
+    .alert(
+      "Shut down \(shutdownTarget?.device.label ?? "simulator")?",
+      isPresented: Binding(
+        get: { shutdownTarget != nil }, set: { if !$0 { shutdownTarget = nil } }),
+      presenting: shutdownTarget
+    ) { target in
+      Button("Shut Down", role: .destructive) { shutDown(target) }
+      Button("Cancel", role: .cancel) {}
+    } message: { target in
+      Text(
+        "This stops running apps and tests on this simulator only. Unsaved changes may be lost.\n\nDevice ID  \(target.device.udid)"
+      )
+    }
+    .alert(
+      "Action unavailable", isPresented: Binding(get: { error != nil }, set: { _ in error = nil })
+    ) {
+      Button("OK") {}
+    } message: {
+      Text(error ?? "")
+    }
   }
   func header(_ m: ProcessColumn?) -> some View {
     Button {
@@ -309,11 +331,8 @@ struct Dashboard: View {
       if let failure {
         error = failure
       } else if paused {
-        let next = await sampler.sample()
-        if paused {
-          sample = next
-          selection = nil
-        }
+        await monitor.refresh(force: true)
+        selection = nil
       }
     }
   }
