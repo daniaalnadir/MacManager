@@ -51,3 +51,9 @@ To stop one simulator, expand **iOS Simulators**, right-click the device and cho
 ## Monitor from the menu bar
 
 Click the menu bar readings for live graphs, memory pressure and a CPU-only compact mode. With MacManager active, press **Shift-Command-M** to toggle the panel. Closing the window keeps monitoring active. Choose **Quit** to stop it.
+
+## Feedback
+
+Open **Feedback** in the sidebar to report a bug, suggest a feature or share a comment. Enter a title and details, then choose **Review on GitHub**. Check the draft and select **Create issue** on GitHub to publish it. You can also [browse existing issues](https://github.com/daniaalnadir/MacManager/issues).
+
+Issues are public. Leave out sensitive information. The app only includes version details if you opt in.

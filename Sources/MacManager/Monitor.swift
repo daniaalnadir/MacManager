@@ -8,6 +8,7 @@ enum SectionPage: String, CaseIterable, Identifiable {
   case memory = "Memory"
   case history = "History"
   case diagnostics = "Diagnostics"
+  case feedback = "Feedback"
   var id: Self { self }
   var isList: Bool { self == .apps || self == .processes }
   var icon: String {
@@ -19,6 +20,7 @@ enum SectionPage: String, CaseIterable, Identifiable {
     case .memory: "memorychip"
     case .history: "clock.arrow.circlepath"
     case .diagnostics: "waveform.path.ecg"
+    case .feedback: "bubble.left.and.bubble.right"
     }
   }
 }
@@ -96,6 +98,7 @@ struct LoadCheck {
   var compact = UserDefaults.standard.bool(forKey: "compactMenu") {
     didSet { UserDefaults.standard.set(compact, forKey: "compactMenu") }
   }
+  var feedback = FeedbackDraft()
   var page: SectionPage = .overview
   var historyMetric: Metric = .cpu
   var historyRange: TimeRange = .minutes
