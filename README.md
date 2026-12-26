@@ -1,81 +1,49 @@
 # MacManager
 
-MacManager is a native SwiftUI task manager for macOS. It shows CPU use as a share of the entire Mac and groups simulator workloads by device. Live charts cover CPU, memory, disk, network and GPU activity.
+A native macOS task manager that shows how much of your **whole Mac** each app uses. If an app keeps one of 10 CPU cores busy, it reads 10%. Expand an app group or simulator to see where the work is happening.
 
-## Build and run
+## Get started
 
-Use macOS 14 or later with Xcode and a Swift 6 toolchain. From the repository root, run
+MacManager runs on macOS 14 or later. To build from source, install Xcode with a Swift 6 toolchain, then run these commands in Terminal.
 
 ```sh
-swift test
+git clone https://github.com/daniaalnadir/MacManager.git
+cd MacManager
 ./build.sh
 open MacManager.app
 ```
 
-The script builds a release app and signs it locally. It does not notarize or distribute the app. Tests include read-only live sampling and do not stop any processes or simulators.
+You can move the built app to Applications. Check [Releases](https://github.com/daniaalnadir/MacManager/releases) for packaged builds.
 
-## Monitoring
+## Find out what’s slowing down your Mac
 
-The sidebar opens on **Overview**. Its workload rankings link to history. **Diagnostics** flags CPU usage at or above 85% and GPU usage at or above 90% after at least 10 seconds of consecutive high readings. It also points out busy simulators, the current top contributors and CPU usage that could not be attributed to a task. These observations help identify possible causes of a slowdown.
+1. Open **Overview** to see live CPU, memory, disk, network and GPU activity. **Diagnostics** highlights sustained load and memory pressure.
+2. Open **Apps** to compare applications, iOS simulators, background services and macOS system work. Expand a simulator to see its processes. Use **All Processes** to search by name or process ID.
+3. Click a column heading to sort. Click **Pause** to keep rows still while you inspect them. Select a row to see how its CPU time splits between performance and efficiency cores.
+4. Right-click a process or simulator and choose **View History** to investigate a spike. Choose five minutes, one hour or 24 hours and hover over a chart for the reading at that time.
 
-**Memory** reports the macOS memory pressure level separately from RAM occupancy. Green means normal, amber means elevated and red means critical. Unsupported readings are shown as unavailable.
+**History** starts when you launch MacManager. It stays in memory for up to 24 hours and clears when you quit. Older samples are spaced farther apart, so brief peaks can be missed.
 
-**History** covers the past five minutes, hour or day. Choose the Mac, a group, an app or a simulator, or right-click an individual process and choose **View History**. Hover over a chart to read a timestamp and value. The Mac memory chart uses estimated physical memory in use. Workload charts use resident memory. Older readings are sampled less frequently, so brief peaks can be missed. Averages and peaks describe the displayed samples. History starts at launch, stays in memory for up to 24 hours and is discarded when you clear it or quit.
+## Understand the readings
 
-The **menu bar** shows CPU, RAM and GPU percentages. Click it for live graphs, pressure, pause and resume, or switch to CPU-only compact mode. With MacManager active, press Shift-Command-M to toggle the panel. Closing the dashboard leaves monitoring active. Use **Quit** to stop it.
-
-## Find a workload
-
-- **Apps** groups processes into Applications, iOS Simulators, Background Services and macOS System. Expand a simulator to see its processes. Short device IDs distinguish simulators with the same name.
-- **All Processes** shows individual tasks. Click a column heading to sort and click again to reverse the order. Missing readings stay last. Pause to inspect a stable list.
-- **Performance** charts the last 60 samples for each logical CPU core and core type. Select a process in either list to see how its CPU time splits between performance and efficiency cores.
-
-Search filters the rows while group totals continue to include all their children. Count each top-level group once. Simulator trees take precedence over app grouping. Rendering helpers with ambiguous device names stay in Background Services. Outside simulator trees, system accounts with UIDs below 500 are grouped under macOS System.
-
-## Read the numbers
-
-| Reading | Meaning |
+| Reading | What it tells you |
 | --- | --- |
-| CPU | One busy core on a 14-core Mac uses about 7.1% of total CPU capacity. The host graph uses busy ticks. Unattributed CPU covers the difference from measured tasks, including short-lived processes and kernel work. A negative adjustment indicates sampling overlap. |
-| P-Cores and E-Cores | Each column shows a share of that group's capacity. App totals include helper processes. Unknown hardware and unavailable counters show a dash. |
-| RAM (RSS) | Physical memory currently resident for each process. A shared page can appear in multiple processes, so adding rows can exceed installed RAM. App and device totals sum their members' resident sizes. |
-| Footprint | Memory charged to processes. Compressed pages may be counted at their original size. |
-| Disk and network | Combined read/write and download/upload rates for measured tasks. Short-lived processes and counter resets can cause gaps. |
-| GPU | Estimated from Metal queue times on supported Apple Silicon devices. Overlapping work is scaled to fit 100%. The device graph uses an independent driver counter. |
+| CPU | Share of the entire Mac. Group totals already include their children, even during a search. Unattributed CPU is the gap between the system total and measured tasks. |
+| P-Cores and E-Cores | Share of each core group’s capacity. **Performance** shows individual cores. |
+| Memory pressure | Green means normal, amber means elevated and red means critical. High RAM usage alone can be normal. Click **Memory** to see RAM and swap separately. |
+| RAM (RSS) | Memory currently resident in RAM. Shared pages can appear in several processes, so adding rows can exceed installed RAM. |
+| Footprint | Memory charged to a workload. Compressed pages can count at their original size. |
+| Disk and network | Combined read/write and download/upload speeds. Click a graph to see each direction. |
+| GPU | An estimate based on Metal activity on supported Apple silicon Macs. The whole-Mac graph is measured separately. |
 
-Click **Memory** for an estimated breakdown of installed RAM into app memory, wired memory, compressed memory and available space including reclaimable caches. Swap is on disk and is excluded from this bar. Memory uses 1024-based units and transfer rates use 1000-based units.
+A dash means a reading is unavailable. Zero means no activity was measured.
 
 ## Manage tasks
 
-Right-click a device and choose **Shut Down Simulator**. MacManager confirms the device ID, checks that the same instance is still running and uses Xcode’s simctl to stop that device. This interrupts its apps and tests.
+Right-click an eligible task and choose **End Task**. Try **Quit** first. **Force Quit** can lose unsaved changes. Critical macOS services are protected.
 
-**End Task** offers Quit and Force Quit for eligible user-owned tasks. Force quitting may lose unsaved work. MacManager blocks protected services, system accounts, simulator infrastructure and tasks whose identity it cannot verify. A service manager may restart a stopped process.
+To stop one simulator, expand **iOS Simulators**, right-click the device and choose **Shut Down Simulator**. Check the device ID before confirming. This interrupts apps and tests on that device.
 
-## Publish a release
+## Monitor from the menu bar
 
-The [release workflow](.github/workflows/release.yml) tests and builds the universal app on pull requests to main. Only a push of a stable version tag like `v1.2.3` can run the release job. The tagged commit must be on main. Both bundle version fields use the three numeric components of the tag. Do not use leading zeros.
-
-### One-time setup for the maintainer
-
-In GitHub, restrict the `release` environment to tags matching `v*`. Only trusted maintainers should be able to create release tags. In [Settings → Environments → release](https://github.com/daniaalnadir/MacManager/settings/environments), add these environment secrets.
-
-| Secret | Value |
-| --- | --- |
-| `DEVELOPER_ID_P12` | Base64 of a password-protected Developer ID Application certificate export including its private key |
-| `DEVELOPER_ID_P12_PASSWORD` | Password used when exporting the .p12 file |
-| `APPLE_TEAM_ID` | Apple Developer team ID matching the signing identity |
-| `APPLE_ID` | Apple Account email for that team |
-| `APPLE_PASSWORD` | [App-specific password](https://support.apple.com/en-us/102654) for notarization |
-
-Keep signing material outside the repository. A Developer ID Application identity can sign multiple Mac apps for the same team.
-
-### Cut a version
-
-Choose a new version on an up-to-date main branch. For example, to release 1.2.3, run
-
-```sh
-git tag -a v1.2.3 -m 'MacManager 1.2.3'
-git push origin v1.2.3
-```
-
-The job builds for Intel and Apple silicon, signs with hardened runtime and a secure timestamp, waits for Apple to accept the submission, then staples the ticket. It checks the extracted ZIP with codesign, stapler and Gatekeeper before publishing a [GitHub release](https://github.com/daniaalnadir/MacManager/releases) with generated notes, a universal ZIP and its SHA-256 checksum. Missing credentials or failed verification stop publication. Check the [Actions log](https://github.com/daniaalnadir/MacManager/actions/workflows/release.yml) before retrying a failed run.
+Click the menu bar readings for live graphs, memory pressure and a CPU-only compact mode. With MacManager active, press **Shift-Command-M** to toggle the panel. Closing the window keeps monitoring active. Choose **Quit** to stop it.
