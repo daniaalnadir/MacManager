@@ -2,7 +2,7 @@
 typedef struct {
     int pid, parent, system;
     uint64_t start, cpu, memory, resident, read, written, performance;
-    char name[256];
+    char name[33];
 } Usage;
 int processes(Usage *buffer, int capacity, int *missing, int *missingCount);
 typedef struct { uint32_t busy, idle; uint64_t used, wired, compressed, swap; } SystemUsage;

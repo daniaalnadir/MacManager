@@ -6,7 +6,7 @@ struct GPUClient: Sendable {
   let nanoseconds: UInt64
 }
 
-func gpuClients() -> [UInt64: GPUClient] {
+func gpuClients(previous: [UInt64: GPUClient] = [:]) -> [UInt64: GPUClient] {
   var result = [UInt64: GPUClient]()
   var services: io_iterator_t = 0
   guard
@@ -23,19 +23,33 @@ func gpuClients() -> [UInt64: GPUClient] {
     while case let client = IOIteratorNext(children), client != 0 {
       defer { IOObjectRelease(client) }
       var id: UInt64 = 0
-      guard IOObjectConformsTo(client, "AGXDeviceUserClient") != 0,
-        IORegistryEntryGetRegistryEntryID(client, &id) == KERN_SUCCESS,
+      guard IORegistryEntryGetRegistryEntryID(client, &id) == KERN_SUCCESS else { continue }
+      // Registry IDs identify a single driver client for its lifetime. Only
+      // ownership is stable. Queue counters must be read on every sample.
+      let pid: Int32
+      if let known = previous[id] {
+        pid = known.pid
+      } else {
+        guard IOObjectConformsTo(client, "AGXDeviceUserClient") != 0,
+          let creator = IORegistryEntryCreateCFProperty(
+            client, "IOUserClientCreator" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+            as? String, creator.hasPrefix("pid "),
+          let owner = Int32(creator.dropFirst(4).prefix(while: \.isNumber))
+        else { continue }
+        pid = owner
+      }
+      guard
         let usage = IORegistryEntryCreateCFProperty(
           client, "AppUsage" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
-          as? [[String: Any]],
-        let creator = IORegistryEntryCreateCFProperty(
-          client, "IOUserClientCreator" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
-          as? String,
-        creator.hasPrefix("pid "), let pid = Int32(creator.dropFirst(4).prefix(while: \.isNumber))
+          as? [NSDictionary]
       else { continue }
-      let times = usage.compactMap { ($0["accumulatedGPUTime"] as? NSNumber)?.uint64Value }
-      guard !times.isEmpty else { continue }
-      result[id] = GPUClient(pid: pid, nanoseconds: times.reduce(0, +))
+      var total: UInt64?
+      for queue in usage {
+        if let value = queue["accumulatedGPUTime"] as? NSNumber {
+          total = (total ?? 0) &+ value.uint64Value
+        }
+      }
+      if let total { result[id] = GPUClient(pid: pid, nanoseconds: total) }
     }
   }
   return result

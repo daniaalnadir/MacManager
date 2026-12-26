@@ -150,3 +150,21 @@ struct ActivityArchive {
     return points
   }
 }
+
+extension Array where Element == HistoryPoint {
+  // Samples are chronological, even when a pause leaves a gap.
+  func nearest(to date: Date) -> HistoryPoint? {
+    var low = 0
+    var high = count
+    while low < high {
+      let mid = (low + high) / 2
+      if self[mid].date < date { low = mid + 1 } else { high = mid }
+    }
+    if low == 0 { return first }
+    if low == count { return last }
+    let before = self[low - 1]
+    let after = self[low]
+    return date.timeIntervalSince(before.date) <= after.date.timeIntervalSince(date)
+      ? before : after
+  }
+}

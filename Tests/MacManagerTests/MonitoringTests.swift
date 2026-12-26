@@ -110,9 +110,9 @@ private func frame(cpu: Double = 90, gpu: Double? = 95) -> Sample {
 @Test func systemFallbackOnlyQueriesMissingProcesses() {
   var s = Sample()
   var counters = SystemCounters()
-  counters.supplement(&s, interval: 1, gpu: [:], missing: [])
+  counters.supplement(&s, interval: 1, gpu: [:], request: SystemCounters.request([]))
   #expect(s.rows.isEmpty)
-  counters.supplement(&s, interval: 1, gpu: [:], missing: [1])
+  counters.supplement(&s, interval: 1, gpu: [:], request: SystemCounters.request([1]))
   #expect(s.rows.keys.allSatisfy { $0 == 1 })
   #expect(s.rows.values.allSatisfy { $0.system && $0.limited })
 }

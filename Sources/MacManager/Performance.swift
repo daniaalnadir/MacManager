@@ -35,9 +35,17 @@ struct CoreHistory {
     if samples.count > 60 { samples.removeFirst() }
   }
   func average(_ kind: CoreKind) -> [Double?] {
-    samples.map { sample in
-      let values = kinds.indices.filter { kinds[$0] == kind }.compactMap { sample[$0] }
-      return values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
+    let indices = kinds.indices.filter { kinds[$0] == kind }
+    return samples.map { sample in
+      var sum = 0.0
+      var count = 0
+      for index in indices {
+        if let value = sample[index] {
+          sum += value
+          count += 1
+        }
+      }
+      return count == 0 ? nil : sum / Double(count)
     }
   }
 }

@@ -65,31 +65,37 @@ struct ActivityGroups {
 
   init(_ sample: Sample, names: [Int32: String]) {
     let rows = sample.rows
+    // Device ownership takes precedence over an app even for nested app helpers.
     var owners = [Int32: Int32]()
-    // Reuse cycle detection storage for the two parent traversals.
     var seen = Set<Int32>()
-    // A simulator's entire process tree belongs to the device, even if a child appears in NSWorkspace.
-    for pid in rows.keys where !sample.devices.isEmpty {
-      if let row = rows[pid],
-        row.parent <= 1 && sample.devices[pid] == nil && !row.name.hasPrefix("Sim")
-      {
-        continue
-      }
-      var current = pid
-      seen.removeAll(keepingCapacity: true)
-      while current > 1 && seen.insert(current).inserted {
-        if sample.devices[current] != nil {
-          owners[pid] = current
-          break
+    if !sample.devices.isEmpty {
+      for (pid, row) in rows {
+        if sample.devices[pid] != nil {
+          owners[pid] = pid
+          continue
         }
-        guard let parent = rows[current]?.parent else { break }
-        current = parent
-      }
-      if owners[pid] == nil, let name = rows[pid]?.name,
-        name.hasPrefix("SimMetalHost (") || name.hasPrefix("SimRenderServer (")
-      {
-        let matches = sample.devices.filter { name.contains("(" + $0.value.name + ":") }
-        if matches.count == 1 { owners[pid] = matches.first?.key }
+        if sample.devices[row.parent] != nil {
+          owners[pid] = row.parent
+          continue
+        }
+        if row.parent > 1 {
+          var ancestor = row.parent
+          seen.removeAll(keepingCapacity: true)
+          while ancestor > 1 && seen.insert(ancestor).inserted {
+            guard let next = rows[ancestor]?.parent else { break }
+            if sample.devices[next] != nil {
+              owners[pid] = next
+              break
+            }
+            ancestor = next
+          }
+        }
+        if owners[pid] == nil
+          && (row.name.hasPrefix("SimMetalHost (") || row.name.hasPrefix("SimRenderServer ("))
+        {
+          let matches = sample.devices.filter { row.name.contains("(" + $0.value.name + ":") }
+          if matches.count == 1 { owners[pid] = matches.first?.key }
+        }
       }
     }
     var apps = [Int32: Row](minimumCapacity: names.count)
@@ -99,16 +105,26 @@ struct ActivityGroups {
       apps[pid] = app
     }
     var byDevice = [Int32: [Row]]()
+    var services = [Row]()
+    var system = [Row]()
     for row in rows.values {
       if let owner = owners[row.id.pid] {
         byDevice[owner, default: []].append(row)
         continue
       }
       if row.system {
-        members[.system, default: []].append(row)
+        system.append(row)
+        continue
+      }
+      if apps.isEmpty {
+        services.append(row)
         continue
       }
       if apps[row.id.pid] != nil { continue }
+      if row.parent <= 1 {
+        services.append(row)
+        continue
+      }
       var parent = row.parent
       seen.removeAll(keepingCapacity: true)
       while parent > 1 && apps[parent] == nil && seen.insert(parent).inserted {
@@ -118,10 +134,12 @@ struct ActivityGroups {
       if apps[parent] != nil {
         apps[parent]?.include(row)
       } else {
-        members[.background, default: []].append(row)
+        services.append(row)
       }
     }
     members[.apps] = Array(apps.values)
+    members[.system] = system
+    members[.background] = services
     for (pid, children) in byDevice {
       guard let device = sample.devices[pid], let root = rows[pid] else { continue }
       let total = Row.total(children, name: device.label, id: root.id)
@@ -160,7 +178,7 @@ enum ActivityItem: Identifiable {
 extension ActivityGroups {
   func items(
     open: Set<ActivityItem.Key>, query: String, overrides: Set<ActivityItem.Key> = [],
-    ordered: (Row, Row) -> Bool
+    index: OutlineIndex, order: TableOrder
   )
     -> [ActivityItem]
   {
@@ -168,6 +186,7 @@ extension ActivityGroups {
       query.isEmpty || row.name.localizedCaseInsensitiveContains(query)
         || String(row.id.pid).contains(query)
     }
+    index.retainDevices(devices)
     var items = [ActivityItem]()
     for group in ActivityGroup.allCases {
       let searching = !query.isEmpty
@@ -193,26 +212,29 @@ extension ActivityGroups {
       }
       if expanded || searching {
         if group == .simulators {
-          for device in devices.sorted(by: { ordered($0.total, $1.total) }) {
+          for device in devices.sorted(by: { order.before($0.total, $1.total) }) {
             let all =
               entire || matches(device.total)
               || device.device.udid.localizedCaseInsensitiveContains(query)
-            let rows = all ? device.rows : device.rows.filter(matches)
-            guard !rows.isEmpty else { continue }
             let opened =
               searching
               ? (!all != overrides.contains(.device(device.id))) : open.contains(.device(device.id))
+            let deviceRows =
+              opened || !all
+              ? index.items(
+                device.rows, in: .device(device.id), query: all ? "" : query, depth: 2, order: order
+              ) : []
+            if !all && deviceRows.isEmpty { continue }
             children.append(.device(device, opened))
-            if opened { children += rows.sorted(by: ordered).map { .process($0, 2) } }
+            if opened { children += deviceRows }
           }
           if devices.isEmpty && entire {
             children.append(.note(group, "No running simulator devices detected."))
           }
         } else {
           let rows = members[group] ?? []
-          children = (entire ? rows : rows.filter(matches)).sorted(by: ordered).map {
-            .process($0, 1)
-          }
+          children = index.items(
+            rows, in: .group(group), query: entire ? "" : query, depth: 1, order: order)
           if rows.isEmpty && entire { children.append(.note(group, "No processes in this group.")) }
         }
       }

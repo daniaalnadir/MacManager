@@ -1,18 +1,22 @@
 import Foundation
 
 // Ask ps only for accounting fields. Arguments are requested separately for launchd_sim.
-private func processList(_ args: [String]) -> String {
-  let process = Process()
-  let pipe = Pipe()
-  process.executableURL = URL(fileURLWithPath: "/bin/ps")
-  process.environment = ["LC_ALL": "C"]
-  process.arguments = args
-  process.standardOutput = pipe
-  process.standardError = FileHandle.nullDevice
-  do { try process.run() } catch { return "" }
-  let data = pipe.fileHandleForReading.readDataToEndOfFile()
-  process.waitUntilExit()
-  return String(decoding: data, as: UTF8.self)
+struct ProcessList {
+  private let process = Process()
+  private let pipe = Pipe()
+  init?(_ args: [String]) {
+    process.executableURL = URL(fileURLWithPath: "/bin/ps")
+    process.environment = ["LC_ALL": "C"]
+    process.arguments = args
+    process.standardOutput = pipe
+    process.standardError = FileHandle.nullDevice
+    do { try process.run() } catch { return nil }
+  }
+  func finish() -> String {
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    // EOF completes the snapshot. Foundation reaps the child asynchronously.
+    return String(decoding: data, as: UTF8.self)
+  }
 }
 
 struct SystemCounters {
@@ -26,18 +30,21 @@ struct SystemCounters {
     return minutes * 60 + seconds
   }
 
-  mutating func supplement(
-    _ sample: inout Sample, interval: Double, gpu: [Int32: Double], missing: ArraySlice<Int32>
-  ) {
-    guard !missing.isEmpty else {
-      previous.removeAll()
-      return
-    }
+  static func request(_ missing: ArraySlice<Int32>) -> ProcessList? {
+    guard !missing.isEmpty else { return nil }
     // Only query tasks unavailable through libproc. Fall back to the full list if
     // a large PID list could exceed the command-line length limit.
     let filter =
       missing.count < 4096 ? ["-p", missing.map(String.init).joined(separator: ",")] : ["-A"]
-    let output = processList(filter + ["-o", "uid=,pid=,ppid=,time=,lstart=,rss=,ucomm="])
+    return ProcessList(filter + ["-o", "uid=,pid=,ppid=,time=,lstart=,rss=,ucomm="])
+  }
+  mutating func supplement(
+    _ sample: inout Sample, interval: Double, gpu: [Int32: Double], request: ProcessList?
+  ) {
+    guard let output = request?.finish() else {
+      previous.removeAll()
+      return
+    }
     var next = [Identity: Double]()
     for line in output.split(separator: "\n") {
       let fields = line.split(maxSplits: 10, whereSeparator: { $0 == " " || $0 == "\t" })
@@ -80,7 +87,7 @@ struct SimulatorCatalog {
     refresh = (refresh + 1) % 30
     if !missing.isEmpty {
       let pids = missing.map { String($0.id.pid) }.joined(separator: ",")
-      let listing = processList(["-ww", "-p", pids, "-o", "pid=,command="])
+      let listing = ProcessList(["-ww", "-p", pids, "-o", "pid=,command="])?.finish() ?? ""
       for line in listing.split(separator: "\n") {
         let parts = line.split(maxSplits: 1, whereSeparator: { $0 == " " })
         guard parts.count == 2, let pid = Int32(parts[0]), let root = rows[pid],

@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct CoreGroups {
+struct CoreGroups: Equatable {
   let performance: Int
   let efficiency: Int
   let available: Bool

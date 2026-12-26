@@ -73,7 +73,7 @@ struct Insights: View {
   private func diagnosis(_ rows: [Row]) -> some View {
     let cpu = rows.max { $0.cpu < $1.cpu }
     let device = activity.devices.max { $0.total.cpu < $1.total.cpu }
-    let gpu = rows.filter { $0.gpu != nil }.max { ($0.gpu ?? 0) < ($1.gpu ?? 0) }
+    let gpu = rows.lazy.filter { $0.gpu != nil }.max { ($0.gpu ?? 0) < ($1.gpu ?? 0) }
     let check = monitor.check
     let pressure = sample.pressure
     let busy = monitor.attention
