@@ -102,3 +102,19 @@ enum ProcessColumn: String, CaseIterable, Identifiable {
     return descending ? x > y : x < y
   }
 }
+
+extension ProcessColumn {
+  static func visible(width: CGFloat, extra: ProcessColumn) -> [Self] {
+    if width >= 1060 { return allCases }
+    var shown: [Self] = [.cpu, .resident]
+    let pair: [Self] = [.performance, .efficiency]
+    let candidates: [[Self]] = [
+      pair.contains(extra) ? pair : [extra], [.gpu], [.disk], [.network], pair, [.memory],
+    ]
+    for batch in candidates where !shown.contains(batch[0]) {
+      let required = (shown + batch).reduce(CGFloat(360)) { $0 + $1.columnWidth + 8 }
+      if required <= width { shown += batch }
+    }
+    return allCases.filter { shown.contains($0) }
+  }
+}

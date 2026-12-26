@@ -37,31 +37,32 @@ struct CoreDetail: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack {
-        Text(row.name).font(.headline).lineLimit(1).truncationMode(.middle)
-        Text("PID \(row.id.pid)").foregroundStyle(.secondary)
+        Text(row.name).font(.headline).lineLimit(1).truncationMode(.middle).help(row.name)
+        Text("PID \(String(row.id.pid))").foregroundStyle(Color.supportingText)
         Spacer()
         Text(percent(row.cpu) + " of whole Mac CPU").monospacedDigit()
         Button(action: close) { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain)
-          .foregroundStyle(.secondary).accessibilityLabel("Close core usage")
+          .foregroundStyle(Color.supportingText).accessibilityLabel("Close core usage")
       }
       if groups.available, let work = row.coreWork {
-        HStack(spacing: 22) {
+        HStack(spacing: 12) {
           capacity(.performance, count: groups.performance, work: work)
           capacity(.efficiency, count: groups.efficiency, work: work)
           VStack(alignment: .leading, spacing: 6) {
-            Text("Share of this task’s CPU time").font(.subheadline).foregroundStyle(.secondary)
+            Text("Share of this task’s CPU time").font(.subheadline).foregroundStyle(
+              Color.supportingText)
             if let fraction = work.performanceFraction {
               HStack(spacing: 10) {
-                Text(percent(fraction) + " performance").foregroundStyle(.blue)
-                Text(percent(100 - fraction) + " efficiency").foregroundStyle(.teal)
+                Text(percent(fraction) + " performance").foregroundStyle(.primary)
+                Text(percent(100 - fraction) + " efficiency").foregroundStyle(.primary)
               }.monospacedDigit()
             } else {
               Text("Idle this interval")
             }
-          }.frame(width: 275, alignment: .leading)
+          }.frame(width: 247, alignment: .leading)
         }
       } else {
-        Text("Core breakdown unavailable for this sample.").foregroundStyle(.secondary)
+        Text("Core breakdown unavailable for this sample.").foregroundStyle(Color.supportingText)
       }
     }.padding(16).background(.background, in: RoundedRectangle(cornerRadius: 16))
   }

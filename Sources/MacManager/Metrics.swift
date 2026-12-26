@@ -1,5 +1,9 @@
 import SwiftUI
 
+extension Color {
+  static let supportingText = Color.primary.opacity(0.76)
+}
+
 func bytes(_ value: Double, memory: Bool = false) -> String {
   if value == 0 { return "0 B" }
   let base = memory ? 1024.0 : 1000.0
@@ -52,7 +56,7 @@ enum Metric: String, CaseIterable, Identifiable {
   func value(_ s: Sample) -> Double? {
     switch self {
     case .cpu: s.cpu
-    case .memory: min(100, s.memory * 100 / ram)
+    case .memory: s.memory > 0 ? min(100, s.memory * 100 / ram) : nil
     case .disk: s.cpu == nil ? nil : s.disk.total
     case .network: s.network?.total
     case .gpu: s.gpu
@@ -61,7 +65,9 @@ enum Metric: String, CaseIterable, Identifiable {
   func subtitle(_ s: Sample) -> String {
     switch self {
     case .cpu: "Across \(cores) logical cores"
-    case .memory: "\(bytes(s.memory, memory: true)) of \(bytes(ram, memory: true)) RAM"
+    case .memory:
+      s.memory == 0
+        ? "Reading RAM…" : "\(bytes(s.memory, memory: true)) of \(bytes(ram, memory: true)) RAM"
     case .disk: "Read + write"
     case .network: "Download + upload"
     case .gpu: "Whole Mac"
@@ -72,9 +78,13 @@ enum Metric: String, CaseIterable, Identifiable {
     case .cpu:
       "100% means every core is busy. One fully busy core uses \(percent(100/Double(cores))) of your Mac."
     case .memory:
-      "Compressed in RAM  \(bytes(s.compressed,memory:true))    •    Swap on disk  \(s.swap.map{bytes($0,memory:true)} ?? "—")\nRAM (RSS) counts shared pages in each process. Footprint can include compressed pages at their original size."
+      s.memory == 0
+        ? "Waiting for memory readings…"
+        : "Compressed in RAM  \(bytes(s.compressed,memory:true))    •    Swap on disk  \(s.swap.map{bytes($0,memory:true)} ?? "—")\nRAM (RSS) counts shared pages in each process. Footprint can include compressed pages at their original size."
     case .disk:
-      "Read  \(bytes(s.disk.incoming))/s     Write  \(bytes(s.disk.outgoing))/s     •     I/O attributed to visible processes"
+      s.cpu == nil
+        ? "Waiting for disk readings…"
+        : "Read  \(bytes(s.disk.incoming))/s     Write  \(bytes(s.disk.outgoing))/s     •     I/O attributed to visible processes"
     case .network:
       s.network.map {
         "Download  \(bytes($0.incoming))/s     Upload  \(bytes($0.outgoing))/s     •     Traffic attributed to visible processes"
@@ -136,15 +146,21 @@ struct Tile: View {
   let sample: Sample
   let history: [Double?]
   let expanded: Bool
+  var compact = false
   var body: some View {
     VStack(alignment: .leading, spacing: 5) {
-      Label(metric.rawValue, systemImage: metric.symbol).foregroundStyle(metric.color).font(
-        .headline)
+      HStack(spacing: 6) {
+        Image(systemName: metric.symbol).foregroundStyle(metric.color).accessibilityHidden(true)
+        Text(metric.rawValue).foregroundStyle(.primary)
+      }.font(.headline)
       Text(metric.value(sample).map { metric.rate ? bytes($0) + "/s" : percent($0) } ?? "—")
-        .font(.system(size: 24, weight: .semibold, design: .rounded)).monospacedDigit()
-      Text(metric.subtitle(sample)).font(.caption).foregroundStyle(.secondary)
-      Trend(points: history, metric: metric).frame(height: 38).padding(.top, 4)
-    }.lineLimit(1).minimumScaleFactor(0.75).padding(14)
+        .font(.system(size: compact ? 19 : 24, weight: .semibold, design: .rounded))
+        .monospacedDigit()
+      if !compact {
+        Text(metric.subtitle(sample)).font(.caption).foregroundStyle(Color.supportingText)
+      }
+      Trend(points: history, metric: metric).frame(height: compact ? 23 : 38).padding(.top, 4)
+    }.lineLimit(1).minimumScaleFactor(0.85).padding(compact ? 9 : 14)
       .background(.background, in: RoundedRectangle(cornerRadius: 16))
       .overlay(
         RoundedRectangle(cornerRadius: 16).stroke(
@@ -172,7 +188,7 @@ struct RAMSummary: View {
           }
         }.clipShape(Capsule())
       }.frame(height: 9)
-      HStack(spacing: 24) {
+      HStack(spacing: 12) {
         ForEach(segments.indices, id: \.self) { i in
           let segment = segments[i]
           HStack(spacing: 5) {

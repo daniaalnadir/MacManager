@@ -17,6 +17,7 @@ struct ProcessLine: View, Equatable {
   let row: Row
   let icon: NSImage?
   let selected: Bool
+  let columns: [ProcessColumn]
   let scale: RowScale
   let groups: CoreGroups
   var depth = 0
@@ -26,27 +27,35 @@ struct ProcessLine: View, Equatable {
         if let icon {
           Image(nsImage: icon).resizable().frame(width: 30, height: 30)
         } else {
-          Image(systemName: "gearshape.2").foregroundStyle(.secondary).frame(width: 30)
+          Image(systemName: "gearshape.2").foregroundStyle(Color.supportingText).frame(width: 30)
         }
         Text(row.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
-        Text(row.count > 1 ? "(\(row.count))" : "").foregroundStyle(.secondary)
+        Text(row.count > 1 ? "(\(row.count))" : "").foregroundStyle(Color.supportingText)
         Spacer()
-        Text(String(row.id.pid)).font(.caption).foregroundStyle(.secondary).help("Process ID")
+
       }.padding(.leading, CGFloat(depth) * 14).frame(maxWidth: .infinity)
-      UsageCells(row: row, scale: scale, groups: groups)
+      Text(String(row.id.pid)).font(.caption.monospacedDigit()).frame(
+        width: 54, alignment: .trailing
+      ).help("Process ID")
+      UsageCells(columns: columns, row: row, scale: scale, groups: groups)
     }.padding(.horizontal, 16).frame(height: 46)
-      .background(selected ? Color.accentColor.opacity(0.15) : Color.clear)
+      .accessibilityElement(children: .ignore)
+      .help("\(row.name) · PID \(String(row.id.pid))")
+      .accessibilityAddTraits(selected ? .isSelected : [])
+      .accessibilityLabel("\(row.name), PID \(String(row.id.pid))")
+      .accessibilityValue(row.spokenReadings(columns, scale: scale, groups: groups))
       .overlay(alignment: .bottom) { Divider().padding(.leading, 56) }
       .contentShape(Rectangle())
   }
 }
 
 struct UsageCells: View {
+  let columns: [ProcessColumn]
   let row: Row
   let scale: RowScale
   let groups: CoreGroups
   var body: some View {
-    ForEach(ProcessColumn.allCases) { m in
+    ForEach(columns) { m in
       let reading = m.value(row, groups: groups)
       let available =
         reading != nil && (m.isMemory || m == .gpu || scale.ready)
@@ -95,6 +104,7 @@ struct GroupLine: View {
   let group: ActivityGroup
   let total: Row
   let expanded: Bool
+  let columns: [ProcessColumn]
   let scale: RowScale
   let groups: CoreGroups
   var device = false
@@ -112,14 +122,35 @@ struct GroupLine: View {
           Spacer(minLength: 0)
           if group != .remainder {
             Text(String(memberCount ?? total.count))
-              .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+              .font(.caption.monospacedDigit()).foregroundStyle(Color.supportingText)
           }
         }.padding(.leading, device ? 14 : 0).frame(maxWidth: .infinity)
-        UsageCells(row: total, scale: scale, groups: groups)
+        Color.clear.frame(width: 54, height: 1).accessibilityHidden(true)
+        UsageCells(columns: columns, row: total, scale: scale, groups: groups)
       }.fontWeight(device ? .medium : .semibold)
         .padding(.horizontal, 16).frame(height: device ? 38 : 40)
         .background(device ? Color.clear : Color.primary.opacity(0.045))
         .overlay(alignment: .bottom) { Divider() }.contentShape(Rectangle())
-    }.buttonStyle(.plain).help((expanded ? "Collapse " : "Expand ") + total.name)
+    }.buttonStyle(.plain)
+      .accessibilityLabel(total.name)
+      .accessibilityValue(
+        (expanded ? "Expanded. " : "Collapsed. ")
+          + total.spokenReadings(columns, scale: scale, groups: groups)
+      )
+      .help((expanded ? "Collapse " : "Expand ") + total.name)
+  }
+}
+
+extension Row {
+  func spokenReadings(_ columns: [ProcessColumn], scale: RowScale, groups: CoreGroups) -> String {
+    columns.map { column in
+      guard let n = column.value(self, groups: groups),
+        column.isMemory || column == .gpu || scale.ready, column != .network || scale.network != nil
+      else { return column.rawValue + " unavailable" }
+      let text =
+        column.isMemory
+        ? bytes(n, memory: true) : column.rate ? bytes(n) + " per second" : percent(n)
+      return column.rawValue + " " + text
+    }.joined(separator: ", ")
   }
 }

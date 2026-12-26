@@ -113,6 +113,25 @@ struct LoadCheck {
     }
   }
   var updated: Date?
+  var statusText: String { paused ? "Paused" : sample.cpu == nil ? "Sampling…" : "Live" }
+  var warningReasons: [String] {
+    var reasons = [String]()
+    if sample.pressure == .critical || sample.pressure == .warning {
+      reasons.append("Memory pressure is " + sample.pressure.label.lowercased())
+    }
+    if check.highCPU { reasons.append("Sustained CPU load") }
+    if check.highGPU { reasons.append("Sustained GPU load") }
+    return reasons
+  }
+  var loadSummary: String {
+    if paused { return "Monitoring paused" }
+    if !check.ready { return "Checking for sustained load…" }
+    if !check.gpuAvailable { return "No sustained CPU load. GPU data is incomplete." }
+    if sample.pressure == .unknown {
+      return "No sustained CPU or GPU load. Memory pressure unavailable."
+    }
+    return "No sustained load detected"
+  }
   var attention: Bool {
     sample.pressure == .critical || sample.pressure == .warning || check.highCPU || check.highGPU
   }

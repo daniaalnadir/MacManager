@@ -24,9 +24,15 @@ You can move the built app to Applications. Check [Releases](https://github.com/
 1. Open **Overview** to see live CPU, memory, disk, network and GPU activity. **Diagnostics** highlights sustained load and memory pressure.
 2. Open **Apps** to compare applications, iOS simulators, background services and macOS system work. Expand a simulator to see its processes. Use **All Processes** to search by name or process ID.
 3. Click a column heading to sort. Click **Pause** to keep rows still while you inspect them. Select a row to see how its CPU time splits between performance and efficiency cores.
-4. Right-click a process or simulator and choose **View History** to investigate a spike. Choose five minutes, one hour or 24 hours and hover over a chart for the reading at that time.
+4. Right-click a process or simulator and choose **View History** to investigate a spike. Choose five minutes, one hour or 24 hours and hover over the chart or use its arrow buttons to inspect a reading. The time average weights the plotted values by elapsed time, excluding gaps.
 
 **History** starts when you launch MacManager. It stays in memory for up to 24 hours and clears when you quit. Older samples are spaced farther apart, so brief peaks can be missed.
+
+## Navigate with the keyboard
+
+In **Apps** or **All Processes**, press **Option-Command-L** to focus the rows. Use the up and down arrows to select a task and **Return** to open its history or expand a group. Press **Option-Command-1** to sort by CPU and press it again to reverse the order. In **History**, press **Command-[** or **Command-]** for the previous or next reading. When the chart has focus, the left and right arrows also work.
+
+For narrow windows, use the navigation menu next to the page title. **Columns** lets you show and sort by another metric while keeping Name, PID, CPU and RAM visible.
 
 ## Understand the readings
 

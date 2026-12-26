@@ -16,23 +16,17 @@ import Testing
   #expect(parseNetwork("app.93,200,300,") == nil)
 }
 
-@Test func streamedNetworkUsesOnlyCompleteIntervals() throws {
-  var timebase = mach_timebase_info_data_t()
-  mach_timebase_info(&timebase)
-  let second = UInt64(1_000_000_000) * UInt64(timebase.denom) / UInt64(timebase.numer)
-  let header = ",bytes_in,bytes_out,\n"
-  var decoder = NetworkDecoder()
-  decoder.receive(Data((header + "test.12,100,2").utf8), at: second)
-  decoder.receive(Data("00,\n,bytes_i".utf8), at: second)
-  decoder.receive(Data("n,bytes_out,\ntest.12,500,100,\n".utf8), at: second * 3)
-  #expect(decoder.latest == nil)
-  decoder.receive(Data(header.utf8), at: second * 4)
-  let result = try #require(decoder.latest)
-  #expect(result.start == second && result.end == second * 3)
-  #expect(abs((result.rates[12]?.incoming ?? 0) - 200) < 0.01)
-  #expect(result.rates[12]?.outgoing == 0)
-  decoder.receive(Data((header + header).utf8), at: second * 12)
-  #expect(decoder.latest == nil)
+@Test func networkUsesOnlyCompleteIntervals() {
+  var feed = NetworkFeed()
+  let first: [Int32: Traffic] = [12: Traffic(incoming: 100, outgoing: 200)]
+  let second: [Int32: Traffic] = [12: Traffic(incoming: 500, outgoing: 100)]
+  #expect(feed.rates(first, seconds: 1) == nil)
+  let next = feed.rates(second, seconds: 2)
+  #expect(next?[12]?.incoming == 200)
+  #expect(next?[12]?.outgoing == 0)
+  #expect(feed.rates(nil, seconds: 1) == nil)
+  #expect(feed.rates(second, seconds: 1) == nil)
+  #expect(feed.rates(first, seconds: 10) == nil)
 }
 
 @Test func historyCursorSearch() {

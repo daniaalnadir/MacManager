@@ -246,3 +246,19 @@ extension ActivityGroups {
     return items
   }
 }
+
+extension Array where Element == ActivityItem {
+  func nextSelectable(after current: ActivityItem.Key?, step: Int) -> ActivityItem.Key? {
+    guard !isEmpty, step == 1 || step == -1 else { return nil }
+    let position = current.flatMap { selected in firstIndex { $0.id == selected } }
+    var i = (position ?? (step == 1 ? -1 : count)) + step
+    while indices.contains(i) {
+      if case .note = self[i] {
+        i += step
+        continue
+      }
+      return self[i].id
+    }
+    return position.map { self[$0].id }
+  }
+}

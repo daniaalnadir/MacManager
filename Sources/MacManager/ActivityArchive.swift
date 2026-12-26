@@ -168,3 +168,26 @@ extension Array where Element == HistoryPoint {
       ? before : after
   }
 }
+
+extension Array where Element == HistoryPoint {
+  // Integrate the plotted line within each continuous segment. Never interpolate
+  // across a pause or missing counter, or weight dense recent points more heavily.
+  var timeAverage: Double? {
+    var area = 0.0
+    var duration = 0.0
+    for (a, b) in zip(self, dropFirst()) where a.segment == b.segment {
+      let seconds = b.date.timeIntervalSince(a.date)
+      guard seconds > 0 else { continue }
+      area += (a.value + b.value) * 0.5 * seconds
+      duration += seconds
+    }
+    return duration > 0 ? area / duration : nil
+  }
+
+  func adjacent(to date: Date?, direction: Int) -> HistoryPoint? {
+    guard let last else { return nil }
+    guard let date else { return direction < 0 ? dropLast().last ?? last : last }
+    if direction < 0 { return self.last { $0.date < date } ?? first }
+    return first { $0.date > date } ?? last
+  }
+}

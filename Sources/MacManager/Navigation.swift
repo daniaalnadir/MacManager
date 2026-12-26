@@ -46,7 +46,7 @@ struct SidePanel: View {
         monitor.page = .memory
       } label: {
         VStack(alignment: .leading, spacing: 8) {
-          Text("Memory pressure").font(.caption).foregroundStyle(.secondary)
+          Text("Memory pressure").font(.caption).foregroundStyle(Color.supportingText)
           PressureBadge(pressure: monitor.sample.pressure)
         }.frame(maxWidth: .infinity, alignment: .leading).padding(12).background(
           .thinMaterial, in: RoundedRectangle(cornerRadius: 12))
@@ -103,7 +103,13 @@ struct SidePanel: View {
       let prefix = monitor.paused ? "Ⅱ " : monitor.attention ? "! " : ""
       let summary = "CPU \(cpu)  RAM \(memory)  GPU \(gpu)"
       item?.button?.title = prefix + (monitor.compact ? "CPU " + cpu : summary)
-      item?.button?.toolTip = "MacManager · " + summary + " · Memory pressure " + s.pressure.label
+      let reason = monitor.warningReasons.joined(separator: ", ")
+      let value = [
+        monitor.statusText, summary,
+        reason.isEmpty ? "Memory pressure " + s.pressure.label : reason,
+      ].joined(separator: " · ")
+      item?.button?.toolTip = "MacManager · " + value
+      item?.button?.setAccessibilityValue(value)
     } onChange: { [weak self] in
       Task { @MainActor in self?.update() }
     }
@@ -118,11 +124,14 @@ struct MenuPanel: View {
       HStack {
         Text("MacManager").font(.headline)
         Spacer()
-        Text(monitor.paused ? "Paused" : "Live").foregroundStyle(.secondary)
+        Text(monitor.statusText).foregroundStyle(Color.supportingText)
       }
       ForEach(Metric.allCases) { m in
         HStack {
-          Label(m.rawValue, systemImage: m.symbol).foregroundStyle(m.color).frame(
+          HStack(spacing: 6) {
+            Image(systemName: m.symbol).foregroundStyle(m.color).accessibilityHidden(true)
+            Text(m.rawValue).foregroundStyle(.primary)
+          }.frame(
             width: 90, alignment: .leading)
           Trend(points: monitor.history[m] ?? [], metric: m).frame(height: 24)
           Text(m.value(monitor.sample).map { m.rate ? bytes($0) + "/s" : percent($0) } ?? "—")
@@ -133,6 +142,15 @@ struct MenuPanel: View {
         Text("Memory pressure")
         Spacer()
         PressureBadge(pressure: monitor.sample.pressure)
+      }
+      if monitor.attention {
+        Label(
+          monitor.warningReasons.joined(separator: " · "), systemImage: "exclamationmark.triangle"
+        ).fixedSize(horizontal: false, vertical: true)
+      }
+      Button("View diagnostics") {
+        monitor.page = .diagnostics
+        showWindow()
       }
       Divider()
       Toggle("Compact menu bar", isOn: $monitor.compact).toggleStyle(.switch).controlSize(.small)
