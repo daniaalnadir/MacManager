@@ -32,7 +32,9 @@ You can move the built app to Applications. Check [Releases](https://github.com/
 
 In **Apps** or **All Processes**, press **Option-Command-L** to focus the rows. Use the up and down arrows to select a task and **Return** to open its history or expand a group. Press **Option-Command-1** to sort by CPU and press it again to reverse the order. In **History**, press **Command-[** or **Command-]** for the previous or next reading. When the chart has focus, the left and right arrows also work.
 
-For narrow windows, use the navigation menu next to the page title. **Columns** lets you show and sort by another metric while keeping Name, PID, CPU and RAM visible.
+**Apps** and **All Processes** show CPU, RAM, Disk, Network and GPU by default. Right-click any column header or open **Columns** to toggle P-Cores, E-Cores and Footprint independently. Both lists remember the same layout across launches. Choose **Restore Default Columns** to reset it.
+
+In a narrow window, use the navigation menu next to the page title and scroll sideways to see any extra columns.
 
 ## Understand the readings
 
@@ -41,7 +43,7 @@ For narrow windows, use the navigation menu next to the page title. **Columns** 
 | CPU | Share of the entire Mac. Group totals already include their children, even during a search. Unattributed CPU is the gap between the system total and measured tasks. |
 | P-Cores and E-Cores | Share of each core group’s capacity. **Performance** shows individual cores. |
 | Memory pressure | Green means normal, amber means elevated and red means critical. High RAM usage alone can be normal. Click **Memory** to see RAM and swap separately. |
-| RAM (RSS) | Memory currently resident in RAM. Shared pages can appear in several processes, so adding rows can exceed installed RAM. |
+| RAM | Memory currently resident in RAM. Shared pages can appear in several processes, so adding rows can exceed installed RAM. |
 | Footprint | Memory charged to a workload. Compressed pages can count at their original size. |
 | Disk and network | Combined read/write and download/upload speeds. Click a graph to see each direction. Network rates use the last completed interval and take a few seconds to appear after launch or resume. |
 | GPU | An estimate based on Metal activity on supported Apple silicon Macs. The whole-Mac graph is measured separately. |

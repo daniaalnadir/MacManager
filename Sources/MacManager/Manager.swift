@@ -103,9 +103,9 @@ private struct MonitoringPage: View {
   let narrow: Bool
   @Binding var sidebar: Bool
   @State private var expanded: Metric?
-  @State private var extra: ProcessColumn = .gpu
+  @AppStorage("optionalProcessColumns") private var preferences: ColumnPreferences = []
   @FocusState private var tableFocused: Bool
-  private var columns: [ProcessColumn] { ProcessColumn.visible(width: width, extra: extra) }
+  private var columns: [ProcessColumn] { preferences.columns }
   private var page: SectionPage { monitor.page }
   private var sample: Sample { monitor.sample }
   private var apps: [Int32: NSRunningApplication] { monitor.apps }
@@ -233,142 +233,139 @@ private struct MonitoringPage: View {
           }
           CPUBreakdown(sample: sample, gap: activity.gap)
           Spacer()
-          if columns.count < ProcessColumn.allCases.count {
-            Menu("Columns") {
-              ForEach(ProcessColumn.allCases.filter { $0 != .cpu && $0 != .resident }) { col in
-                Button {
-                  extra = col
-                  sort = col
-                  descending = true
-                } label: {
-                  if columns.contains(col) {
-                    Label(col.rawValue, systemImage: "checkmark")
-                  } else {
-                    Text(col.rawValue)
-                  }
-                }
-              }
-            }.fixedSize().help("Show and sort by another column")
-          }
+          Menu("Columns") { columnChoices }
+            .fixedSize().help("Choose optional columns for both process lists")
         }
-        VStack(spacing: 0) {
-          HStack(spacing: 8) {
-            header(nil).frame(maxWidth: .infinity, alignment: .leading)
-            Text("PID").help("Process ID").font(.headline).frame(width: 54, alignment: .trailing)
-            ForEach(columns) { m in
-              header(m).frame(width: m.columnWidth, alignment: .trailing)
-            }
-          }.padding(.horizontal, 16).frame(height: 38)
-          Divider()
-          ScrollViewReader { proxy in
-            ScrollView {
-              LazyVStack(spacing: 0) {
-                ForEach(visible) { item in
-                  VStack(spacing: 0) {
-                    switch item {
-                    case .group(let group, let total, let expanded):
-                      GroupLine(
-                        group: group, total: total, expanded: expanded, columns: columns,
-                        scale: RowScale(sample, row: total), groups: groups,
-                        memberCount: activity.members[group]?.count
-                      ) { toggle(item.id) }
-                    case .device(let device, let expanded):
-                      GroupLine(
-                        group: .simulators, total: device.total, expanded: expanded,
-                        columns: columns,
-                        scale: RowScale(sample, row: device.total),
-                        groups: groups, device: true
-                      ) { toggle(item.id) }
-                      .contextMenu {
-                        Button("View History") { monitor.showHistory(.device(device)) }
-                        if let root = sample.rows[device.id.pid] {
-                          simulatorMenu(ShutdownTarget(root: root, device: device.device))
+        GeometryReader { viewport in
+          ScrollView(.horizontal) {
+            VStack(spacing: 0) {
+              HStack(spacing: 8) {
+                header(nil).frame(maxWidth: .infinity, alignment: .leading)
+                Text("PID").help("Process ID").font(.headline).frame(
+                  width: 54, alignment: .trailing)
+                ForEach(columns) { m in
+                  header(m).frame(width: m.columnWidth, alignment: .trailing)
+                }
+              }.padding(.horizontal, 16).frame(height: 38)
+                .contentShape(Rectangle())
+                .contextMenu { columnChoices }
+              Divider()
+              ScrollViewReader { proxy in
+                ScrollView {
+                  LazyVStack(spacing: 0) {
+                    ForEach(visible) { item in
+                      VStack(spacing: 0) {
+                        switch item {
+                        case .group(let group, let total, let expanded):
+                          GroupLine(
+                            group: group, total: total, expanded: expanded, columns: columns,
+                            scale: RowScale(sample, row: total), groups: groups,
+                            memberCount: activity.members[group]?.count
+                          ) { toggle(item.id) }
+                        case .device(let device, let expanded):
+                          GroupLine(
+                            group: .simulators, total: device.total, expanded: expanded,
+                            columns: columns,
+                            scale: RowScale(sample, row: device.total),
+                            groups: groups, device: true
+                          ) { toggle(item.id) }
+                          .contextMenu {
+                            Button("View History") { monitor.showHistory(.device(device)) }
+                            if let root = sample.rows[device.id.pid] {
+                              simulatorMenu(ShutdownTarget(root: root, device: device.device))
+                            }
+                          }
+                        case .note(_, let message):
+                          Text(message).font(.callout).foregroundStyle(Color.supportingText).frame(
+                            maxWidth: .infinity, alignment: .leading
+                          ).padding(14)
+                        case .process(let row, let depth):
+                          ProcessLine(
+                            row: row, icon: apps[row.id.pid]?.icon, selected: selection == item.id,
+                            columns: columns,
+                            scale: RowScale(sample, row: row), groups: groups, depth: depth
+                          )
+                          .equatable()
+                          .onTapGesture {
+                            tableFocused = true
+                            selection = item.id
+                          }
+                          .accessibilityAddTraits(.isButton)
+                          .accessibilityAction {
+                            tableFocused = true
+                            selection = item.id
+                          }
+                          .accessibilityAction(named: "View history") {
+                            monitor.showHistory(.row(row, grouped: !all && apps[row.id.pid] != nil))
+                          }
+                          .contextMenu {
+                            Button("View History") {
+                              monitor.showHistory(
+                                .row(row, grouped: !all && apps[row.id.pid] != nil))
+                            }
+                            Divider()
+                            if let device = sample.devices[row.id.pid] {
+                              simulatorMenu(ShutdownTarget(root: row, device: device))
+                            } else if let reason = TaskPolicy.reason(row) {
+                              Label(reason, systemImage: "lock.fill")
+                              Button("End Task…") {}.disabled(true)
+                            } else {
+                              Button("End Task…") { pending = row }
+                            }
+                          }
                         }
                       }
-                    case .note(_, let message):
-                      Text(message).font(.callout).foregroundStyle(Color.supportingText).frame(
-                        maxWidth: .infinity, alignment: .leading
-                      ).padding(14)
-                    case .process(let row, let depth):
-                      ProcessLine(
-                        row: row, icon: apps[row.id.pid]?.icon, selected: selection == item.id,
-                        columns: columns,
-                        scale: RowScale(sample, row: row), groups: groups, depth: depth
-                      )
-                      .equatable()
-                      .onTapGesture {
-                        tableFocused = true
-                        selection = item.id
-                      }
-                      .accessibilityAddTraits(.isButton)
-                      .accessibilityAction {
-                        tableFocused = true
-                        selection = item.id
-                      }
-                      .accessibilityAction(named: "View history") {
-                        monitor.showHistory(.row(row, grouped: !all && apps[row.id.pid] != nil))
-                      }
-                      .contextMenu {
-                        Button("View History") {
-                          monitor.showHistory(.row(row, grouped: !all && apps[row.id.pid] != nil))
-                        }
-                        Divider()
-                        if let device = sample.devices[row.id.pid] {
-                          simulatorMenu(ShutdownTarget(root: row, device: device))
-                        } else if let reason = TaskPolicy.reason(row) {
-                          Label(reason, systemImage: "lock.fill")
-                          Button("End Task…") {}.disabled(true)
-                        } else {
-                          Button("End Task…") { pending = row }
-                        }
-                      }
+                      .background(selection == item.id ? Color.accentColor.opacity(0.16) : .clear)
+                      .accessibilityAddTraits(selection == item.id ? .isSelected : [])
+                      .id(item.id)
                     }
                   }
-                  .background(selection == item.id ? Color.accentColor.opacity(0.16) : .clear)
-                  .accessibilityAddTraits(selection == item.id ? .isSelected : [])
-                  .id(item.id)
+                }
+                .focusable()
+                .onChange(of: selection) { if let selection { proxy.scrollTo(selection) } }
+                .onChange(of: sort) { if let selection { proxy.scrollTo(selection) } }
+                .onChange(of: descending) { if let selection { proxy.scrollTo(selection) } }
+                .onKeyPress(.upArrow) {
+                  move(-1, in: visible)
+                  return .handled
+                }
+                .onKeyPress(.downArrow) {
+                  move(1, in: visible)
+                  return .handled
+                }
+                .onKeyPress(.escape) {
+                  selection = nil
+                  return .handled
+                }
+                .accessibilityLabel(page.rawValue)
+                .accessibilityHint(
+                  "Use the arrow keys to select rows. Press Return to toggle a group or view a process history."
+                )
+                .focused($tableFocused)
+                .onKeyPress(.return) {
+                  guard let item = visible.first(where: { $0.id == selection }) else {
+                    return .ignored
+                  }
+                  switch item {
+                  case .device, .group:
+                    toggle(item.id)
+                    selection = item.id
+                  case .process(let row, _):
+                    monitor.showHistory(.row(row, grouped: !all && apps[row.id.pid] != nil))
+                  case .note: return .ignored
+                  }
+                  return .handled
+                }
+                .overlay {
+                  if visible.isEmpty {
+                    Text(sample.cpu == nil ? "Reading processes…" : "No matching processes")
+                      .foregroundStyle(Color.supportingText)
+                  }
                 }
               }
-            }
-            .focusable()
-            .onChange(of: selection) { if let selection { proxy.scrollTo(selection) } }
-            .onChange(of: sort) { if let selection { proxy.scrollTo(selection) } }
-            .onChange(of: descending) { if let selection { proxy.scrollTo(selection) } }
-            .onKeyPress(.upArrow) {
-              move(-1, in: visible)
-              return .handled
-            }
-            .onKeyPress(.downArrow) {
-              move(1, in: visible)
-              return .handled
-            }
-            .onKeyPress(.escape) {
-              selection = nil
-              return .handled
-            }
-            .accessibilityLabel(page.rawValue)
-            .accessibilityHint(
-              "Use the arrow keys to select rows. Press Return to toggle a group or view a process history."
-            )
-            .focused($tableFocused)
-            .onKeyPress(.return) {
-              guard let item = visible.first(where: { $0.id == selection }) else { return .ignored }
-              switch item {
-              case .device, .group:
-                toggle(item.id)
-                selection = item.id
-              case .process(let row, _):
-                monitor.showHistory(.row(row, grouped: !all && apps[row.id.pid] != nil))
-              case .note: return .ignored
-              }
-              return .handled
-            }
-            .overlay {
-              if visible.isEmpty {
-                Text(sample.cpu == nil ? "Reading processes…" : "No matching processes")
-                  .foregroundStyle(Color.supportingText)
-              }
-            }
+            }.frame(
+              width: max(viewport.size.width, preferences.minimumTableWidth),
+              height: viewport.size.height)
           }
         }.background(.background, in: RoundedRectangle(cornerRadius: 16)).clipShape(
           RoundedRectangle(cornerRadius: 16))
@@ -472,6 +469,22 @@ private struct MonitoringPage: View {
         userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
     }
   }
+  private func enabled(_ option: ColumnPreferences) -> Binding<Bool> {
+    Binding(
+      get: { preferences.contains(option) },
+      set: { value in
+        if value { preferences.insert(option) } else { preferences.remove(option) }
+      })
+  }
+
+  @ViewBuilder private var columnChoices: some View {
+    Toggle(ProcessColumn.performance.rawValue, isOn: enabled(.performance))
+    Toggle(ProcessColumn.efficiency.rawValue, isOn: enabled(.efficiency))
+    Toggle(ProcessColumn.memory.rawValue, isOn: enabled(.footprint))
+    Divider()
+    Button("Restore Default Columns") { preferences = [] }.disabled(preferences.isEmpty)
+  }
+
   func header(_ m: ProcessColumn?) -> some View {
     Button {
       if sort == m {

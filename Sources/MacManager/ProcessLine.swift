@@ -119,13 +119,12 @@ struct GroupLine: View {
           Image(systemName: device ? "iphone" : group.symbol).foregroundStyle(.blue).frame(
             width: 18)
           Text(total.name).lineLimit(1).truncationMode(.middle)
-          Spacer(minLength: 0)
           if group != .remainder {
-            Text(String(memberCount ?? total.count))
+            Text("(\(memberCount ?? total.count))").fixedSize()
               .font(.caption.monospacedDigit()).foregroundStyle(Color.supportingText)
           }
+          Spacer(minLength: 0)
         }.padding(.leading, device ? 14 : 0).frame(maxWidth: .infinity)
-        Color.clear.frame(width: 54, height: 1).accessibilityHidden(true)
         UsageCells(columns: columns, row: total, scale: scale, groups: groups)
       }.fontWeight(device ? .medium : .semibold)
         .padding(.horizontal, 16).frame(height: device ? 38 : 40)

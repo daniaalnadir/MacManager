@@ -18,7 +18,7 @@ enum ProcessColumn: String, CaseIterable, Identifiable {
   case cpu = "CPU"
   case performance = "P-Cores"
   case efficiency = "E-Cores"
-  case resident = "RAM (RSS)"
+  case resident = "RAM"
   case memory = "Footprint"
   case disk = "Disk"
   case network = "Network"
@@ -28,9 +28,9 @@ enum ProcessColumn: String, CaseIterable, Identifiable {
     switch self {
     case .cpu, .gpu: 64
     case .performance, .efficiency: 82
-    case .resident: 98
+    case .resident: 74
     case .memory: 88
-    case .disk, .network: 94
+    case .disk, .network: 88
     }
   }
   var color: Color {
@@ -103,18 +103,25 @@ enum ProcessColumn: String, CaseIterable, Identifiable {
   }
 }
 
-extension ProcessColumn {
-  static func visible(width: CGFloat, extra: ProcessColumn) -> [Self] {
-    if width >= 1060 { return allCases }
-    var shown: [Self] = [.cpu, .resident]
-    let pair: [Self] = [.performance, .efficiency]
-    let candidates: [[Self]] = [
-      pair.contains(extra) ? pair : [extra], [.gpu], [.disk], [.network], pair, [.memory],
-    ]
-    for batch in candidates where !shown.contains(batch[0]) {
-      let required = (shown + batch).reduce(CGFloat(360)) { $0 + $1.columnWidth + 8 }
-      if required <= width { shown += batch }
+struct ColumnPreferences: OptionSet {
+  let rawValue: Int
+  static let performance = Self(rawValue: 1)
+  static let efficiency = Self(rawValue: 2)
+  static let footprint = Self(rawValue: 4)
+
+  var columns: [ProcessColumn] {
+    ProcessColumn.allCases.filter { column in
+      switch column {
+      case .performance: contains(.performance)
+      case .efficiency: contains(.efficiency)
+      case .memory: contains(.footprint)
+      default: true
+      }
     }
-    return allCases.filter { shown.contains($0) }
+  }
+
+  // Keep the name, PID and all column headers aligned when the pane is narrow.
+  var minimumTableWidth: CGFloat {
+    columns.reduce(CGFloat(260)) { $0 + $1.columnWidth + 8 }
   }
 }

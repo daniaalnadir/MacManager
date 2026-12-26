@@ -3,17 +3,24 @@ import Testing
 
 @testable import MacManager
 
-@Test func compactColumnsStayUsable() {
-  for width in [720, 800, 885, 1024, 1040, 1059, 1060, 1085, 1280] {
-    for extra in ProcessColumn.allCases {
-      let columns = ProcessColumn.visible(width: CGFloat(width), extra: extra)
-      #expect(columns.contains(.cpu))
-      #expect(columns.contains(.resident))
-      #expect(columns.contains(extra))
-      #expect(columns.contains(.performance) == columns.contains(.efficiency))
-      #expect(columns.count == Set(columns).count)
-      #expect(columns.reduce(0) { $0 + $1.columnWidth + 8 } <= CGFloat(width) - 315)
-    }
+@Test func defaultColumnsFitMinimumWindow() {
+  let preferences = ColumnPreferences()
+  #expect(preferences.columns.map(\.rawValue) == ["CPU", "RAM", "Disk", "Network", "GPU"])
+  #expect(preferences.minimumTableWidth <= 720 - 40)
+}
+
+@Test func optionalColumnsRoundTripIndependently() {
+  let defaults = ColumnPreferences().columns
+  for mask in 0..<8 {
+    let selection = ColumnPreferences(rawValue: mask)
+    let restored = ColumnPreferences(rawValue: selection.rawValue)
+    let columns = restored.columns
+    #expect(columns.filter { defaults.contains($0) } == defaults)
+    #expect(columns.contains(.performance) == (mask & 1 != 0))
+    #expect(columns.contains(.efficiency) == (mask & 2 != 0))
+    #expect(columns.contains(.memory) == (mask & 4 != 0))
+    #expect(columns.count == defaults.count + mask.nonzeroBitCount)
+    #expect(restored.minimumTableWidth <= 1280 - 195 - 40)
   }
 }
 
