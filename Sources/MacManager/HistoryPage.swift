@@ -5,13 +5,8 @@ struct HistoryPage: View {
   @Bindable var monitor: Monitor
   private var range: TimeRange { monitor.historyRange }
   private var metric: Metric { monitor.historyMetric }
-  @State private var cursor: Date?
   @State private var clear = false
 
-  private func formatted(_ value: Double) -> String {
-    if metric == .memory { return bytes(value, memory: true) }
-    return metric.rate ? bytes(value) + "/s" : percent(value)
-  }
   private var targets: [HistoryTarget] {
     var entries: [HistoryTarget] = [.mac]
     for group in ActivityGroup.allCases where group != .remainder {
@@ -56,75 +51,11 @@ struct HistoryPage: View {
           ).lineLimit(1).foregroundStyle(.secondary)
         }
         if let last = points.last, let first = points.first {
-          let peak = points.map(\.value).max() ?? 0
-          let average = points.reduce(0.0) { $0 + $1.value } / Double(points.count)
-          let focus =
-            cursor.flatMap { time in
-              points.min {
-                abs($0.date.timeIntervalSince(time)) < abs($1.date.timeIntervalSince(time))
-              }
-            } ?? last
-          HStack(spacing: 42) {
-            stat(cursor == nil ? "Last reading" : "Selected", focus.value)
-            stat("Sample average", average)
-            stat("Peak", peak)
-            Spacer()
-            Text(focus.date, format: .dateTime.hour().minute().second()).monospacedDigit()
-              .foregroundStyle(.secondary)
-          }
-          let ceiling = metric == .memory || metric.rate ? max(1, peak * 1.1) : 100
-          let end = monitor.updated ?? last.date
-          let start = min(first.date, end.addingTimeInterval(-10))
-          Chart {
-            ForEach(points) { p in
-              LineMark(
-                x: .value("Time", p.date), y: .value("Usage", p.value),
-                series: .value("Interval", p.segment)
-              )
-              .foregroundStyle(metric.color).lineStyle(
-                StrokeStyle(lineWidth: 2.25, lineJoin: .round))
-            }
-            RuleMark(x: .value("Reading", focus.date)).foregroundStyle(.secondary.opacity(0.45))
-            PointMark(x: .value("Time", focus.date), y: .value("Usage", focus.value))
-              .foregroundStyle(metric.color)
-          }
-          .chartYScale(domain: 0...ceiling).chartXScale(domain: start...end)
-          .chartYAxis {
-            AxisMarks(position: .leading, values: .automatic(desiredCount: 5)) { value in
-              AxisGridLine()
-              AxisValueLabel { if let number = value.as(Double.self) { Text(formatted(number)) } }
-            }
-          }
-          .chartXAxis {
-            AxisMarks(values: .automatic(desiredCount: 6)) { value in
-              AxisGridLine()
-              AxisValueLabel {
-                if let date = value.as(Date.self) {
-                  if end.timeIntervalSince(start) < 300 {
-                    Text(date, format: .dateTime.hour().minute().second())
-                  } else {
-                    Text(date, format: .dateTime.hour().minute())
-                  }
-                }
-              }
-            }
-          }
-          .chartOverlay { proxy in
-            GeometryReader { geo in
-              Color.clear.contentShape(Rectangle()).onContinuousHover { phase in
-                if case .active(let location) = phase, let frame = proxy.plotFrame {
-                  if let date = proxy.value(atX: location.x - geo[frame].minX, as: Date.self) {
-                    let nearest = points.min {
-                      abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date))
-                    }?.date
-                    if cursor != nearest { cursor = nearest }
-                  }
-                } else {
-                  cursor = nil
-                }
-              }
-            }
-          }
+          HistoryPlot(
+            points: points, first: first, last: last, end: monitor.updated ?? last.date,
+            metric: metric
+          )
+          .id(PlotKey(target: monitor.target.key, metric: metric, range: range))
           Text(
             "\(points.count) \(points.count == 1 ? "reading" : "readings") since \(first.date.formatted(date:.abbreviated,time:.standard)) · Up to \(range.label) · Move over the chart to inspect a reading."
           )
@@ -146,9 +77,7 @@ struct HistoryPage: View {
         Spacer()
         Button("Clear History…") { clear = true }
       }
-    }.onChange(of: metric) { cursor = nil }.onChange(of: range) { cursor = nil }.onChange(
-      of: monitor.target
-    ) { cursor = nil }
+    }
     .alert("Clear monitoring history?", isPresented: $clear) {
       Button("Clear", role: .destructive) {
         monitor.archive = ActivityArchive()
@@ -157,6 +86,91 @@ struct HistoryPage: View {
         monitor.check = LoadCheck()
       }
       Button("Cancel", role: .cancel) {}
+    }
+  }
+}
+
+private struct PlotKey: Hashable {
+  let target: HistoryKey
+  let metric: Metric
+  let range: TimeRange
+}
+
+// Cursor changes redraw only the plot, without rebuilding the workload picker
+// or retrieving a new series from the archive.
+private struct HistoryPlot: View {
+  let points: [HistoryPoint]
+  let first: HistoryPoint
+  let last: HistoryPoint
+  let end: Date
+  let metric: Metric
+  @State private var cursor: Date?
+  private func formatted(_ value: Double) -> String {
+    if metric == .memory { return bytes(value, memory: true) }
+    return metric.rate ? bytes(value) + "/s" : percent(value)
+  }
+  var body: some View {
+    let peak = points.reduce(0.0) { max($0, $1.value) }
+    let average = points.reduce(0.0) { $0 + $1.value } / Double(points.count)
+    let focus = cursor.flatMap { points.nearest(to: $0) } ?? last
+    HStack(spacing: 42) {
+      stat(cursor == nil ? "Last reading" : "Selected", focus.value)
+      stat("Sample average", average)
+      stat("Peak", peak)
+      Spacer()
+      Text(focus.date, format: .dateTime.hour().minute().second()).monospacedDigit()
+        .foregroundStyle(.secondary)
+    }
+    let ceiling = metric == .memory || metric.rate ? max(1, peak * 1.1) : 100
+
+    let start = min(first.date, end.addingTimeInterval(-10))
+    Chart {
+      ForEach(points) { p in
+        LineMark(
+          x: .value("Time", p.date), y: .value("Usage", p.value),
+          series: .value("Interval", p.segment)
+        )
+        .foregroundStyle(metric.color).lineStyle(
+          StrokeStyle(lineWidth: 2.25, lineJoin: .round))
+      }
+      RuleMark(x: .value("Reading", focus.date)).foregroundStyle(.secondary.opacity(0.45))
+      PointMark(x: .value("Time", focus.date), y: .value("Usage", focus.value))
+        .foregroundStyle(metric.color)
+    }
+    .chartYScale(domain: 0...ceiling).chartXScale(domain: start...end)
+    .chartYAxis {
+      AxisMarks(position: .leading, values: .automatic(desiredCount: 5)) { value in
+        AxisGridLine()
+        AxisValueLabel { if let number = value.as(Double.self) { Text(formatted(number)) } }
+      }
+    }
+    .chartXAxis {
+      AxisMarks(values: .automatic(desiredCount: 6)) { value in
+        AxisGridLine()
+        AxisValueLabel {
+          if let date = value.as(Date.self) {
+            if end.timeIntervalSince(start) < 300 {
+              Text(date, format: .dateTime.hour().minute().second())
+            } else {
+              Text(date, format: .dateTime.hour().minute())
+            }
+          }
+        }
+      }
+    }
+    .chartOverlay { proxy in
+      GeometryReader { geo in
+        Color.clear.contentShape(Rectangle()).onContinuousHover { phase in
+          if case .active(let location) = phase, let frame = proxy.plotFrame {
+            if let date = proxy.value(atX: location.x - geo[frame].minX, as: Date.self) {
+              let nearest = points.nearest(to: date)?.date
+              if cursor != nearest { cursor = nearest }
+            }
+          } else {
+            cursor = nil
+          }
+        }
+      }
     }
   }
   private func stat(_ title: String, _ value: Double) -> some View {

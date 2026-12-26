@@ -1,9 +1,10 @@
-#include <stdio.h>
+#include <dispatch/dispatch.h>
 #include "Stats.h"
 #include <libproc.h>
 #include <mach/mach.h>
 #include <sys/resource.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 #include <sys/sysctl.h>
 
@@ -16,35 +17,65 @@ int ownedExecutable(int pid, char *buffer, int size) {
     return proc_pidpath(pid, buffer, size);
 }
 
+static void readProcess(int pid, Usage *u) {
+    u->pid = 0;
+    if (pid <= 0) return;
+    struct rusage_info_v6 r = {0};
+    uint64_t performance = UINT64_MAX;
+    if (proc_pid_rusage(pid, RUSAGE_INFO_V6, (rusage_info_t *)&r) == 0) {
+        performance = r.ri_user_ptime + r.ri_system_ptime;
+    } else if (proc_pid_rusage(pid, RUSAGE_INFO_V2, (rusage_info_t *)&r)) {
+        return;
+    }
+    // The full BSD record includes the display name as well as the parent
+    // and owner, avoiding a separate proc_name call for each task.
+    struct proc_bsdinfo b;
+    if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &b, sizeof b) != sizeof b) {
+        return;
+    }
+    *u = (Usage){pid, b.pbi_ppid, b.pbi_uid < 500, r.ri_proc_start_abstime,
+        r.ri_user_time + r.ri_system_time, r.ri_phys_footprint, r.ri_resident_size,
+        r.ri_diskio_bytesread, r.ri_diskio_byteswritten, performance, {0}};
+    if (b.pbi_name[0]) {
+        memcpy(u->name, b.pbi_name, sizeof b.pbi_name);
+    } else {
+        memcpy(u->name, b.pbi_comm, sizeof b.pbi_comm);
+    }
+}
+
+typedef struct {
+    Usage *buffer;
+    int *ids;
+    size_t count;
+    size_t lanes;
+} ProcessBatch;
+
+static void readChunk(void *context, size_t lane) {
+    ProcessBatch *batch = context;
+    size_t end = batch->count * (lane + 1) / batch->lanes;
+    for (size_t i = batch->count * lane / batch->lanes; i < end; i++)
+        readProcess(batch->ids[i], &batch->buffer[i]);
+}
+
 int processes(Usage *buffer, int capacity, int *missing, int *missingCount) {
     *missingCount = 0;
-    int *ids = calloc(capacity, sizeof(int));
-    if (!ids) return 0;
-    int n = proc_listallpids(ids, capacity * sizeof(int)), count = 0;
-    for (int i = 0; i < n && i < capacity; i++) {
-        int pid = ids[i];
-        if (pid <= 0) continue;
-        struct rusage_info_v6 r = {0};
-        uint64_t performance = UINT64_MAX;
-        if (proc_pid_rusage(pid, RUSAGE_INFO_V6, (rusage_info_t *)&r) == 0) {
-            performance = r.ri_user_ptime + r.ri_system_ptime;
-        } else if (proc_pid_rusage(pid, RUSAGE_INFO_V2, (rusage_info_t *)&r)) {
-            missing[(*missingCount)++] = pid;
-            continue;
+    // Reuse the caller's scratch space. Each lane writes to disjoint slots.
+    int n = proc_listallpids(missing, capacity * sizeof(int));
+    if (n <= 0) return 0;
+    if (n > capacity) n = capacity;
+    ProcessBatch batch = {buffer, missing, n, n >= 512 ? 4 : 1};
+    dispatch_apply_f(batch.lanes, DISPATCH_APPLY_AUTO, &batch, readChunk);
+
+    // Workers have joined. Compact each output in place without changing PID order.
+    int count = 0;
+    for (int i = 0; i < n; i++) {
+        if (buffer[i].pid > 0) {
+            if (count != i) buffer[count] = buffer[i];
+            count++;
+        } else if (missing[i] > 0) {
+            missing[(*missingCount)++] = missing[i];
         }
-        struct proc_bsdshortinfo b;
-        if (proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &b, sizeof b) != sizeof b) {
-            missing[(*missingCount)++] = pid;
-            continue;
-        }
-        Usage *u = &buffer[count++];
-        *u = (Usage){pid, b.pbsi_ppid, b.pbsi_uid < 500, r.ri_proc_start_abstime,
-            r.ri_user_time + r.ri_system_time, r.ri_phys_footprint, r.ri_resident_size,
-            r.ri_diskio_bytesread, r.ri_diskio_byteswritten, performance, {0}};
-        if (proc_name(pid, u->name, sizeof u->name) <= 0)
-            snprintf(u->name, sizeof u->name, "%.16s", b.pbsi_comm);
     }
-    free(ids);
     return count;
 }
 

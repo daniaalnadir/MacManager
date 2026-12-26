@@ -43,16 +43,17 @@ private func fixture() -> ActivityGroups {
 
 @Test func disclosureAndSearch() {
   let a = fixture()
-  let ordered: (Row, Row) -> Bool = { $0.cpu > $1.cpu }
-  #expect(a.items(open: [], query: "", ordered: ordered).count == 5)
+  let index = OutlineIndex()
+  let order = TableOrder(column: .cpu, descending: true, groups: CoreGroups([]))
+  #expect(a.items(open: [], query: "", index: index, order: order).count == 5)
   let open: Set<ActivityItem.Key> = [.group(.simulators), .device(Identity(pid: 4, start: 1))]
-  let items = a.items(open: open, query: "", ordered: ordered)
+  let items = a.items(open: open, query: "", index: index, order: order)
   #expect(items.compactMap { $0.row?.id.pid } == [5, 6, 4])
   #expect(Set(items.map(\.id)).count == items.count)
-  let search = a.items(open: [], query: "renderer", ordered: ordered)
+  let search = a.items(open: [], query: "renderer", index: index, order: order)
   #expect(search.compactMap { $0.row?.id.pid } == [6])
   #expect(search.count == 3)
-  #expect(a.items(open: [], query: "ABCDEF", ordered: ordered).count == 2)
+  #expect(a.items(open: [], query: "ABCDEF", index: index, order: order).count == 2)
 }
 
 @Test func systemTimesAndPaths() {

@@ -1,7 +1,7 @@
 import SwiftUI
 
 // Store core-seconds per second so helpers can be summed before computing percentages.
-struct CoreWork {
+struct CoreWork: Equatable {
   let performance: Double
   let efficiency: Double
 

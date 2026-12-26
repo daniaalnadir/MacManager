@@ -2,6 +2,10 @@
 
 A native macOS task manager that shows how much of your **whole Mac** each app uses. If an app keeps one of 10 CPU cores busy, it reads 10%. Expand an app group or simulator to see where the work is happening.
 
+![MacManager Overview with CPU, memory, disk, network and GPU charts, workload rankings and diagnostics](docs/overview.png)
+
+*Overview with example readings and simulated workloads.*
+
 ## Get started
 
 MacManager runs on macOS 14 or later. To build from source, install Xcode with a Swift 6 toolchain, then run these commands in Terminal.
@@ -33,7 +37,7 @@ You can move the built app to Applications. Check [Releases](https://github.com/
 | Memory pressure | Green means normal, amber means elevated and red means critical. High RAM usage alone can be normal. Click **Memory** to see RAM and swap separately. |
 | RAM (RSS) | Memory currently resident in RAM. Shared pages can appear in several processes, so adding rows can exceed installed RAM. |
 | Footprint | Memory charged to a workload. Compressed pages can count at their original size. |
-| Disk and network | Combined read/write and download/upload speeds. Click a graph to see each direction. |
+| Disk and network | Combined read/write and download/upload speeds. Click a graph to see each direction. Network rates use the last completed interval and take a few seconds to appear after launch or resume. |
 | GPU | An estimate based on Metal activity on supported Apple silicon Macs. The whole-Mac graph is measured separately. |
 
 A dash means a reading is unavailable. Zero means no activity was measured.

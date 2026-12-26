@@ -41,6 +41,8 @@ struct Dashboard: View {
   private var apps: [Int32: NSRunningApplication] { monitor.apps }
   private var paused: Bool { monitor.paused }
   private var all: Bool { page == .processes }
+  @State private var listCache = VisibleListCache()
+  @State private var outlineIndex = OutlineIndex()
   @State private var processIndex = ProcessIndex()
   @State private var query = ""
   @State private var selection: Identity?
@@ -68,24 +70,29 @@ struct Dashboard: View {
     let sort = self.sort
     let descending = self.descending
     let query = self.query
-    func ordered(_ a: Row, _ b: Row) -> Bool {
-      if let result = sort?.precedes(a, b, groups: groups, descending: descending) { return result }
-      let cmp = a.name.localizedCaseInsensitiveCompare(b.name)
-      if cmp == .orderedSame { return a.id.pid < b.id.pid }
-      return sort == nil && descending ? cmp == .orderedDescending : cmp == .orderedAscending
-    }
     if !page.isList { return [] }
     if all {
-      return processIndex.items(sample.rows,query:query,column:sort,descending:descending,groups:groups)
+      return processIndex.items(
+        sample.rows, query: query, column: sort, descending: descending, groups: groups)
     }
-    return activity.items(open: open, query: query, overrides: searchOverrides, ordered: ordered)
+    return activity.items(
+      open: open, query: query, overrides: searchOverrides, index: outlineIndex,
+      order: TableOrder(column: sort, descending: descending, groups: groups))
   }
 
   var body: some View {
     let activity = monitor.activity
     let groups = CoreGroups(monitor.coreHistory.kinds)
-    let visible = items(activity, groups: groups)
+    let visible = listCache.rows(
+      for: .init(
+        updated: monitor.updated, page: page, query: query,
+        column: sort, descending: descending, open: open, overrides: searchOverrides,
+        locale: Locale.current)
+    ) {
+      items(activity, groups: groups)
+    }
     let selected = selection.flatMap { id in visible.first { $0.row?.id == id }?.row }
+    let protection = selected.flatMap(TaskPolicy.reason)
     HStack(spacing: 0) {
       if sidebar {
         SidePanel(monitor: monitor)
@@ -124,9 +131,9 @@ struct Dashboard: View {
           }.controlSize(.large)
           if page.isList {
             Button("End Task…") { pending = selected }.controlSize(.large).disabled(
-              selected == nil || selected.flatMap(TaskPolicy.reason) != nil
+              selected == nil || protection != nil
             )
-            .help(selected.flatMap(TaskPolicy.reason) ?? "End the selected task")
+            .help(protection ?? "End the selected task")
           }
         }
         if page != .history {
@@ -179,12 +186,14 @@ struct Dashboard: View {
                   switch item {
                   case .group(let group, let total, let expanded):
                     GroupLine(
-                      group: group, total: total, expanded: expanded, frame: sample, groups: groups,
+                      group: group, total: total, expanded: expanded,
+                      scale: RowScale(sample, row: total), groups: groups,
                       memberCount: activity.members[group]?.count
                     ) { toggle(item.id) }
                   case .device(let device, let expanded):
                     GroupLine(
-                      group: .simulators, total: device.total, expanded: expanded, frame: sample,
+                      group: .simulators, total: device.total, expanded: expanded,
+                      scale: RowScale(sample, row: device.total),
                       groups: groups, device: true
                     ) { toggle(item.id) }
                     .contextMenu {
@@ -200,8 +209,9 @@ struct Dashboard: View {
                   case .process(let row, let depth):
                     ProcessLine(
                       row: row, icon: apps[row.id.pid]?.icon, selected: selection == row.id,
-                      frame: sample, groups: groups, depth: depth
+                      scale: RowScale(sample, row: row), groups: groups, depth: depth
                     )
+                    .equatable()
                     .onTapGesture { selection = row.id }
                     .contextMenu {
                       Button("View History") {

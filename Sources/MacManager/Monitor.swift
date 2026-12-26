@@ -105,6 +105,7 @@ struct LoadCheck {
       if paused {
         check = LoadCheck()
         archive.interrupt()
+        Task { await sampler.stopNetwork() }
       }
     }
   }
@@ -132,6 +133,7 @@ struct LoadCheck {
     let (next, grouped) = await sampler.groupedSample(
       names: runningApps.compactMapValues { $0.localizedName })
     guard !paused || force else { return }
+    if paused { await sampler.stopNetwork() }
     let now = Date()
     if let updated, now.timeIntervalSince(updated) > 5 {
       history.removeAll()

@@ -10,7 +10,7 @@ struct Identity: Hashable, Sendable {
   let start: UInt64
 }
 
-struct Traffic: Sendable {
+struct Traffic: Equatable, Sendable {
   var incoming = 0.0
   var outgoing = 0.0
   var total: Double { incoming + outgoing }
@@ -24,7 +24,7 @@ struct Traffic: Sendable {
   }
 }
 
-struct Row: Identifiable, Sendable {
+struct Row: Equatable, Identifiable, Sendable {
   let id: Identity
   let parent: Int32
   var name: String
@@ -80,40 +80,55 @@ func gpuLoad() -> Double? {
   return nil
 }
 
-func parseNetwork(_ csv: String) -> [Int32: Traffic]? {
-  guard csv.contains("bytes_in,bytes_out") else { return nil }
-  var result = [Int32: Traffic]()
-  for line in csv.split(whereSeparator: \.isNewline) {
-    let columns = line.split(separator: ",")
-    guard columns.count >= 3,
-      let pid = columns[columns.count - 3].split(separator: ".").last.flatMap({ Int32($0) }),
-      let received = Double(columns[columns.count - 2]), let sent = Double(columns.last!)
-    else { continue }
-    result[pid] = Traffic(incoming: received, outgoing: sent)
+private func decimal(_ digits: Slice<UnsafeBufferPointer<UInt8>>) -> UInt64? {
+  guard !digits.isEmpty else { return nil }
+  var value: UInt64 = 0
+  for c in digits {
+    guard (48...57).contains(c) else { return nil }
+    let (scaled, overflow) = value.multipliedReportingOverflow(by: 10)
+    let (next, carry) = scaled.addingReportingOverflow(UInt64(c - 48))
+    guard !overflow && !carry else { return nil }
+    value = next
   }
-  return result
+  return value
 }
 
-// Start the independent nettop subprocess before collecting local counters. Read
-// its complete output after libproc and ps, without suspending the sampler actor
-// midway through a frame or keeping a stale stream alive while paused.
-private struct NetworkRequest {
-  private let process = Process()
-  private let pipe = Pipe()
-
-  init?() {
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/nettop")
-    process.arguments = ["-n", "-P", "-L", "1", "-x", "-J", "bytes_in,bytes_out"]
-    process.standardOutput = pipe
-    process.standardError = FileHandle.nullDevice
-    do { try process.run() } catch { return nil }
-  }
-
-  func finish() -> [Int32: Traffic]? {
-    let data = pipe.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-    return process.terminationStatus == 0
-      ? parseNetwork(String(decoding: data, as: UTF8.self)) : nil
+func parseNetwork(_ csv: String) -> [Int32: Traffic]? {
+  // nettop -x yields integer byte counters. Read the last three fields from
+  // the right because process names may contain commas, dots or non-ASCII text.
+  var csv = csv
+  return csv.withUTF8 { data in
+    var result = [Int32: Traffic]()
+    var start = 0
+    var foundHeader = false
+    let header = ",bytes_in,bytes_out".utf8
+    while start < data.count {
+      var end = start
+      while end < data.count && data[end] != 10 { end += 1 }
+      let next = end + 1
+      defer { start = next }
+      if end > start && data[end - 1] == 13 { end -= 1 }
+      guard end > start else { continue }
+      if data[start..<end].starts(with: header) {
+        foundHeader = true
+        continue
+      }
+      if data[end - 1] == 44 { end -= 1 }
+      var sent = end
+      while sent > start && data[sent - 1] != 44 { sent -= 1 }
+      guard sent > start else { continue }
+      var received = sent - 1
+      while received > start && data[received - 1] != 44 { received -= 1 }
+      guard received > start else { continue }
+      var pidStart = received - 1
+      while pidStart > start && data[pidStart - 1] != 46 { pidStart -= 1 }
+      guard let number = decimal(data[pidStart..<(received - 1)]), let pid = Int32(exactly: number),
+        let incoming = decimal(data[received..<(sent - 1)]),
+        let outgoing = decimal(data[sent..<end])
+      else { continue }
+      result[pid] = Traffic(incoming: Double(incoming), outgoing: Double(outgoing))
+    }
+    return foundHeader ? result : nil
   }
 }
 
@@ -125,7 +140,8 @@ actor Sampler {
   private var lastTime: UInt64 = 0
   private var previous = [Identity: (UInt64, UInt64, Traffic)]()
   private var lastSystem = SystemUsage()
-  private var lastNet: [Int32: Traffic]?
+  private var network: NetworkFeed?
+  func stopNetwork() { network = nil }
   private var missing = [Int32](repeating: 0, count: 4096)
   private var buffer = [Usage](repeating: Usage(), count: 4096)
 
@@ -136,13 +152,22 @@ actor Sampler {
   }
 
   func sample() -> Sample {
-    let network = NetworkRequest()
+    if network?.healthy != true { network = NetworkFeed() }
     let now = mach_absolute_time()
     var scale = mach_timebase_info_data_t()
     mach_timebase_info(&scale)
     let elapsed = now - lastTime
     let seconds = Double(elapsed) * Double(scale.numer) / Double(scale.denom) / 1e9
-    let clients = gpuClients()
+    var missingCount: Int32 = 0
+    var count = processes(&buffer, Int32(buffer.count), &missing, &missingCount)
+    while Int(count + missingCount) >= buffer.count && buffer.count < 131072 {
+      buffer = [Usage](repeating: Usage(), count: buffer.count * 2)
+      missing = [Int32](repeating: 0, count: buffer.count)
+      count = processes(&buffer, Int32(buffer.count), &missing, &missingCount)
+    }
+    // Collect protected process counters while reading the GPU and building rows.
+    let protectedTasks = SystemCounters.request(missing.prefix(Int(missingCount)))
+    let clients = gpuClients(previous: lastClients)
     let shares = gpuShares(clients, previous: lastClients, seconds: seconds)
     lastClients = clients
     let sys = systemUsage()
@@ -161,20 +186,11 @@ actor Sampler {
     frame.coreLoads = loads(current, previous: lastCores)
     lastCores = current
 
-    var missingCount: Int32 = 0
-    var count = processes(&buffer, Int32(buffer.count), &missing, &missingCount)
-    while Int(count + missingCount) >= buffer.count && buffer.count < 131072 {
-      buffer = [Usage](repeating: Usage(), count: buffer.count * 2)
-      missing = [Int32](repeating: 0, count: buffer.count)
-      count = processes(&buffer, Int32(buffer.count), &missing, &missingCount)
-    }
     frame.rows.reserveCapacity(Int(count + missingCount))
     var next = [Identity: (UInt64, UInt64, Traffic)]()
     next.reserveCapacity(Int(count))
-    systemCounters.supplement(
-      &frame, interval: seconds, gpu: shares, missing: missing.prefix(Int(missingCount)))
-    let net = network?.finish()
-    if net != nil && lastNet != nil { frame.network = Traffic() }
+    let net = network?.report
+    if net != nil { frame.network = Traffic() }
     for var u in buffer.prefix(Int(count)) {
       let id = Identity(pid: u.pid, start: u.start)
       let name = withUnsafeBytes(of: &u.name) {
@@ -194,18 +210,18 @@ actor Sampler {
             elapsed: elapsed)
         }
         row.disk = disk.rate(from: oldDisk, seconds: seconds)
-        if let current = net?[u.pid], let old = lastNet?[u.pid] {
-          row.network = current.rate(from: old, seconds: seconds)
+        if let net, u.start <= net.start, let rate = net.rates[u.pid] {
+          row.network = rate
         }
       }
       frame.disk = frame.disk + row.disk
       if let sum = frame.network { frame.network = sum + row.network }
       frame.rows[u.pid] = row
     }
+    systemCounters.supplement(&frame, interval: seconds, gpu: shares, request: protectedTasks)
     frame.devices = catalog.devices(in: frame.rows)
     lastTime = now
     previous = next
-    lastNet = net
     lastSystem = sys
     return frame
   }

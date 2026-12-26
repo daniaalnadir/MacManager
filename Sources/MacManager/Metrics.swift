@@ -1,6 +1,7 @@
 import SwiftUI
 
 func bytes(_ value: Double, memory: Bool = false) -> String {
+  if value == 0 { return "0 B" }
   let base = memory ? 1024.0 : 1000.0
   var amount = value
   for unit in ["B", "KB", "MB", "GB", "TB"] {
@@ -17,6 +18,7 @@ func bytes(_ value: Double, memory: Bool = false) -> String {
   return "—"
 }
 func percent(_ value: Double) -> String {
+  if value == 0 { return "0%" }
   if value > 0 && value < 0.05 { return "<0.1%" }
   return value.formatted(.number.precision(.fractionLength(0...1))) + "%"
 }
