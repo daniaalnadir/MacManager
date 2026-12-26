@@ -94,14 +94,14 @@ import Testing
   func matches(_ query: String) -> [Int32] {
     let groups = ActivityGroups(sample, names: [82: "Nested app"])
     return groups.items(
-      open: [.group(.simulators), .device(root)], query: query, index: index, order: order
+      open: [.group(.apps), .device(root)], query: query, index: index, order: order
     ).compactMap { $0.row?.id.pid }
   }
   #expect(matches("") == [83, 82, 81, 80])
   sample.rows[82]?.name = "Example"
   #expect(matches("example") == [82])
   sample.devices = [:]
-  #expect(matches("") == [])
+  #expect(matches("") == [82])
   #expect(matches("Nested app") == [82])
 }
 

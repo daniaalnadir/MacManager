@@ -184,6 +184,7 @@ struct Insights: View {
       ForEach(top, id: \.0.id) { entry in
         let row = entry.0
         let device = activity.devices.first { $0.id == row.id }
+        let high = device == nil && row.highRAM
         Button {
           let target =
             device.map(HistoryTarget.device) ?? .row(row, grouped: monitor.apps[row.id.pid] != nil)
@@ -191,7 +192,7 @@ struct Insights: View {
             target, metric: column == .gpu ? .gpu : column == .resident ? .memory : .cpu)
         } label: {
           HStack(spacing: 9) {
-            if let icon = monitor.apps[row.id.pid]?.icon {
+            if let icon = monitor.icons[row.id] {
               Image(nsImage: icon).resizable().frame(width: 24, height: 24)
             } else {
               Image(systemName: device == nil ? "gearshape.2" : "iphone").foregroundStyle(
@@ -200,11 +201,17 @@ struct Insights: View {
             }
             Text(row.name).lineLimit(1).truncationMode(.middle)
             Spacer()
+            if high, let share = row.highRAMShare {
+              RAMWarningBadge(label: "RAM " + share).fixedSize()
+            }
             Text(column == .resident ? bytes(entry.1, memory: true) : percent(entry.1))
               .monospacedDigit().foregroundStyle(.primary)
             Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Color.supportingText)
-          }.frame(height: 27).contentShape(Rectangle())
-        }.buttonStyle(.plain).help("View history for " + row.name)
+          }.padding(.horizontal, 7).frame(height: 27).contentShape(
+            Rectangle())
+        }.buttonStyle(.plain).help(
+          "View history for " + row.name + (high ? "\n" + row.ramWarning : "")
+        ).accessibilityHint(high ? row.ramWarning : "View history")
       }
     }.panel()
   }

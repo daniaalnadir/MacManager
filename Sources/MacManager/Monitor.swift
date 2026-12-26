@@ -91,6 +91,7 @@ struct LoadCheck {
   var sample = Sample()
   var activity = ActivityGroups(Sample(), names: [:])
   var apps = [Int32: NSRunningApplication]()
+  private(set) var icons = [Identity: NSImage]()
   var coreHistory = CoreHistory()
   var history = [Metric: [Double?]]()
   var archive = ActivityArchive()
@@ -165,6 +166,14 @@ struct LoadCheck {
     sample = next
     updated = now
     coreHistory.append(next.coreLoads)
+    // Fetch app icons once per process lifetime, outside the header click path.
+    // Discard exited processes and never reuse a cached icon for a recycled PID.
+    let active = Set(runningApps.keys.compactMap { next.rows[$0]?.id })
+    if icons.keys.count != active.count || !active.allSatisfy({ icons[$0] != nil }) {
+      var current = [Identity: NSImage]()
+      for id in active { current[id] = icons[id] ?? runningApps[id.pid]?.icon }
+      icons = current
+    }
     apps = runningApps
     activity = grouped
     for m in Metric.allCases {

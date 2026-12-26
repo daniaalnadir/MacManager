@@ -124,7 +124,7 @@ private struct MonitoringPage: View {
   @State private var error: String?
   @FocusState private var searching: Bool
 
-  @State private var open: Set<ActivityItem.Key> = []
+  @State private var open = ActivityGroups.initiallyOpen
   @State private var searchOverrides: Set<ActivityItem.Key> = []
 
   private func toggle(_ key: ActivityItem.Key) {
@@ -136,11 +136,16 @@ private struct MonitoringPage: View {
     selection = nil
   }
 
+  private struct SortDirection: Equatable {
+    let column: ProcessColumn?
+    let descending: Bool
+  }
+
   private func items(_ activity: ActivityGroups, groups: CoreGroups) -> [ActivityItem] {
     let sort = self.sort
     let descending = self.descending
     let query = self.query
-    if !page.isList { return [] }
+    if !page.isList || (sample.rows.isEmpty && sample.cpu == nil) { return [] }
     if all {
       return processIndex.items(
         sample.rows, query: query, column: sort, descending: descending, groups: groups)
@@ -152,6 +157,10 @@ private struct MonitoringPage: View {
 
   var body: some View {
     let activity = monitor.activity
+    let columns = self.columns
+    let sample = self.sample
+    let apps = self.apps
+    let icons = monitor.icons
     let groups = CoreGroups(monitor.coreHistory.kinds)
     let visible = listCache.rows(
       for: .init(
@@ -226,8 +235,9 @@ private struct MonitoringPage: View {
       if page.isList {
         HStack {
           if page == .apps {
-            Button(open.isEmpty ? "Expand groups" : "Collapse all") {
-              open = open.isEmpty ? Set(ActivityGroup.allCases.map { .group($0) }) : []
+            let anyOpen = !open.isDisjoint(with: ActivityGroups.initiallyOpen)
+            Button(anyOpen ? "Collapse all" : "Expand groups") {
+              open = anyOpen ? [] : ActivityGroups.initiallyOpen
               selection = nil
             }.disabled(!query.isEmpty)
           }
@@ -253,21 +263,25 @@ private struct MonitoringPage: View {
               ScrollViewReader { proxy in
                 ScrollView {
                   LazyVStack(spacing: 0) {
-                    ForEach(visible) { item in
+                    // Reuse screen positions during a reorder. Selection and every
+                    // action still use the current task's PID and start time.
+                    ForEach(visible.indices, id: \.self) { index in
+                      let item = visible[index]
                       VStack(spacing: 0) {
                         switch item {
                         case .group(let group, let total, let expanded):
                           GroupLine(
                             group: group, total: total, expanded: expanded, columns: columns,
                             scale: RowScale(sample, row: total), groups: groups,
-                            memberCount: activity.members[group]?.count
+                            containsHighRAM: activity.sectionHasHighRAM(group),
+                            memberCount: activity.sectionCount(group)
                           ) { toggle(item.id) }
                         case .device(let device, let expanded):
                           GroupLine(
                             group: .simulators, total: device.total, expanded: expanded,
                             columns: columns,
                             scale: RowScale(sample, row: device.total),
-                            groups: groups, device: true
+                            groups: groups, containsHighRAM: device.containsHighRAM, device: true
                           ) { toggle(item.id) }
                           .contextMenu {
                             Button("View History") { monitor.showHistory(.device(device)) }
@@ -281,7 +295,7 @@ private struct MonitoringPage: View {
                           ).padding(14)
                         case .process(let row, let depth):
                           ProcessLine(
-                            row: row, icon: apps[row.id.pid]?.icon, selected: selection == item.id,
+                            row: row, icon: icons[row.id], selected: selection == item.id,
                             columns: columns,
                             scale: RowScale(sample, row: row), groups: groups, depth: depth
                           )
@@ -317,14 +331,20 @@ private struct MonitoringPage: View {
                       }
                       .background(selection == item.id ? Color.accentColor.opacity(0.16) : .clear)
                       .accessibilityAddTraits(selection == item.id ? .isSelected : [])
-                      .id(item.id)
                     }
                   }
                 }
                 .focusable()
-                .onChange(of: selection) { if let selection { proxy.scrollTo(selection) } }
-                .onChange(of: sort) { if let selection { proxy.scrollTo(selection) } }
-                .onChange(of: descending) { if let selection { proxy.scrollTo(selection) } }
+                .onChange(of: selection) {
+                  if let selection, let index = visible.firstIndex(where: { $0.id == selection }) {
+                    proxy.scrollTo(index)
+                  }
+                }
+                .onChange(of: SortDirection(column: sort, descending: descending)) {
+                  // Keep the task identity selected, but show the new leaders immediately.
+                  // Scrolling to the old selection can jump through thousands of rows.
+                  if !visible.isEmpty { proxy.scrollTo(0, anchor: .top) }
+                }
                 .onKeyPress(.upArrow) {
                   move(-1, in: visible)
                   return .handled
@@ -456,7 +476,7 @@ private struct MonitoringPage: View {
     let text: String
     switch item {
     case .process(let row, _):
-      text = "\(row.name), PID \(String(row.id.pid)), \(percent(row.cpu)) CPU"
+      text = "\(row.name), PID \(String(row.id.pid)), \(percent(row.cpu)) CPU " + row.ramWarning
     case .group(_, let total, let expanded):
       text = total.name + (expanded ? ", expanded" : ", collapsed")
     case .device(let device, let expanded):
@@ -500,6 +520,10 @@ private struct MonitoringPage: View {
           Image(systemName: descending ? "chevron.down" : "chevron.up").font(.caption.bold())
         }
       }.font(.headline).foregroundStyle(sort == m ? Color.primary : Color.supportingText)
+        .frame(
+          maxWidth: .infinity, maxHeight: .infinity, alignment: m == nil ? .leading : .trailing
+        )
+        .contentShape(Rectangle())
     }.buttonStyle(.plain).help(m?.help ?? "Sort by name")
       .accessibilityLabel(m?.rawValue ?? "Name")
       .accessibilityValue(
