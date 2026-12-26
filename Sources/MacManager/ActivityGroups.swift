@@ -66,10 +66,17 @@ struct ActivityGroups {
   init(_ sample: Sample, names: [Int32: String]) {
     let rows = sample.rows
     var owners = [Int32: Int32]()
+    // Reuse cycle detection storage for the two parent traversals.
+    var seen = Set<Int32>()
     // A simulator's entire process tree belongs to the device, even if a child appears in NSWorkspace.
     for pid in rows.keys where !sample.devices.isEmpty {
+      if let row = rows[pid],
+        row.parent <= 1 && sample.devices[pid] == nil && !row.name.hasPrefix("Sim")
+      {
+        continue
+      }
       var current = pid
-      var seen = Set<Int32>()
+      seen.removeAll(keepingCapacity: true)
       while current > 1 && seen.insert(current).inserted {
         if sample.devices[current] != nil {
           owners[pid] = current
@@ -85,8 +92,12 @@ struct ActivityGroups {
         if matches.count == 1 { owners[pid] = matches.first?.key }
       }
     }
-    var apps = rows.filter { names[$0.key] != nil && owners[$0.key] == nil && !$0.value.system }
-    for (pid, name) in names { apps[pid]?.name = name }
+    var apps = [Int32: Row](minimumCapacity: names.count)
+    for (pid, name) in names where owners[pid] == nil {
+      guard var app = rows[pid], !app.system else { continue }
+      app.name = name
+      apps[pid] = app
+    }
     var byDevice = [Int32: [Row]]()
     for row in rows.values {
       if let owner = owners[row.id.pid] {
@@ -99,7 +110,7 @@ struct ActivityGroups {
       }
       if apps[row.id.pid] != nil { continue }
       var parent = row.parent
-      var seen = Set<Int32>()
+      seen.removeAll(keepingCapacity: true)
       while parent > 1 && apps[parent] == nil && seen.insert(parent).inserted {
         guard let next = rows[parent]?.parent else { break }
         parent = next
