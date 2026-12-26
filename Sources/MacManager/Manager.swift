@@ -107,36 +107,40 @@ struct Dashboard: View {
           }.buttonStyle(.plain).help("Toggle sidebar").accessibilityLabel("Toggle sidebar")
           Text(page.rawValue).font(.title.bold())
           Spacer()
-          Circle().fill(paused ? .orange : .green).frame(width: 7, height: 7)
-          Text(paused ? "Paused" : sample.cpu == nil ? "Sampling…" : "Live").foregroundStyle(
-            .secondary)
-          if page.isList {
-            HStack {
-              Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-              TextField("Search by name or PID", text: $query).textFieldStyle(.plain).focused(
-                $searching)
-              if !query.isEmpty {
-                Button {
-                  query = ""
-                } label: {
-                  Image(systemName: "xmark.circle.fill")
-                }.buttonStyle(.plain)
-              }
-            }.padding(8).frame(width: 235).background(.background, in: Capsule())
-          }
-          Button {
-            monitor.paused.toggle()
-          } label: {
-            Label(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill")
-          }.controlSize(.large)
-          if page.isList {
-            Button("End Task…") { pending = selected }.controlSize(.large).disabled(
-              selected == nil || protection != nil
-            )
-            .help(protection ?? "End the selected task")
+          if page != .feedback {
+            Circle().fill(paused ? .orange : .green).frame(width: 7, height: 7)
+            Text(paused ? "Paused" : sample.cpu == nil ? "Sampling…" : "Live").foregroundStyle(
+              .secondary)
+            if page.isList {
+              HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search by name or PID", text: $query).textFieldStyle(.plain).focused(
+                  $searching)
+                if !query.isEmpty {
+                  Button {
+                    query = ""
+                  } label: {
+                    Image(systemName: "xmark.circle.fill")
+                  }.buttonStyle(.plain)
+                }
+              }.padding(8).frame(width: 235).background(.background, in: Capsule())
+            }
+            Button {
+              monitor.paused.toggle()
+            } label: {
+              Label(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill")
+            }.controlSize(.large)
+            if page.isList {
+              Button("End Task…") { pending = selected }.controlSize(.large).disabled(
+                selected == nil || protection != nil
+              )
+              .help(protection ?? "End the selected task")
+            }
           }
         }
-        if page != .history {
+        if page == .feedback {
+          FeedbackPage(draft: $monitor.feedback)
+        } else if page != .history {
           HStack(spacing: 12) {
             ForEach(Metric.allCases) { m in
               Button {
@@ -250,7 +254,7 @@ struct Dashboard: View {
             )
             .font(.caption).foregroundStyle(.secondary)
           }
-        } else {
+        } else if page != .feedback {
           switch page {
           case .performance: Performance(history: monitor.coreHistory)
           case .history: HistoryPage(monitor: monitor)
