@@ -6,3 +6,7 @@
 - **Check the full window before calling UI work complete.** Compare the changed page with the reference page at minimum, sidebar breakpoint, and default sizes. Check light and dark appearances, empty and populated states, alignment, clipping, and duplicate controls. A passing build or an isolated component preview cannot satisfy this check.
 - Fix violations and render again. Include the reference page name and a full-window screenshot or link in the handoff. Use sample data. If visual verification is blocked, state what remains unchecked.
 - When changing the Apps table, test sorting with multiple simulators. Keep section order and disclosure state stable, and count each device once in Apps while retaining its separate history.
+
+# Release signing
+
+- Include the temporary signing keychain in the runner’s user search list and verify identity discovery there before invoking codesign. Restore the previous list on exit.

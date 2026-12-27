@@ -13,7 +13,15 @@ app=MacManager.app
 [[ "v$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == "$RELEASE_TAG" ]]
 work=$(mktemp -d "$RUNNER_TEMP/macmanager.XXXXXXXX")
 keychain="$work/signing.keychain-db"
+# codesign resolves signing identities and certificate chains via the search list.
+previous=()
+while IFS= read -r path; do
+  [[ -z "$path" ]] || previous+=("$path")
+done < <(security list-keychains -d user | sed -E 's/^[[:space:]]*"//;s/"$//')
 cleanup() {
+  if (( ${#previous[@]} )); then
+    security list-keychains -d user -s "${previous[@]}" || true
+  fi
   security delete-keychain "$keychain" 2>/dev/null || true
   rm -rf "$work"
 }
@@ -22,6 +30,11 @@ password=$(openssl rand -hex 32)
 printf '%s' "$DEVELOPER_ID_P12" | base64 -D > "$work/cert.p12"
 unset DEVELOPER_ID_P12
 security create-keychain -p "$password" "$keychain"
+if (( ${#previous[@]} )); then
+  security list-keychains -d user -s "$keychain" "${previous[@]}"
+else
+  security list-keychains -d user -s "$keychain"
+fi
 security set-keychain-settings -lut 3600 "$keychain"
 security unlock-keychain -p "$password" "$keychain"
 security import "$work/cert.p12" -k "$keychain" -P "$DEVELOPER_ID_P12_PASSWORD" -T /usr/bin/codesign
@@ -34,7 +47,11 @@ if [[ ! $identity =~ ^[A-F0-9a-f]{40}$ ]]; then
   echo "::error::Expected one valid Developer ID Application identity for the configured team." >&2
   exit 1
 fi
-codesign --force --options runtime --timestamp --keychain "$keychain" --sign "$identity" "$app"
+security find-identity -v -p codesigning | grep -F "$identity" >/dev/null || {
+  echo "::error::The imported signing identity is missing from the user keychain search list." >&2
+  exit 1
+}
+codesign --force --options runtime --timestamp --sign "$identity" "$app"
 codesign --verify --deep --strict --all-architectures "$app"
 ditto -c -k --keepParent "$app" "$work/submission.zip"
 auth=(--apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID")
