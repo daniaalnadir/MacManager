@@ -36,7 +36,31 @@ slider.oninput=()=>{
   $('output').textContent=n*10+'%';
 };
 slider.oninput();
-fetch('https://api.github.com/repos/daniaalnadir/MacManager',{credentials:'omit',referrerPolicy:'no-referrer'})
+const repository = 'daniaalnadir/MacManager';
+const api = 'https://api.github.com/repos/' + repository;
+const options = {credentials:'omit', referrerPolicy:'no-referrer'};
+
+// The HTML links to GitHub's latest release even without JavaScript or API access.
+async function loadRelease() {
+  const response = await fetch(api + '/releases/latest', {...options, cache:'no-cache'});
+  if (!response.ok) return;
+  const {tag_name:tag, assets, draft, prerelease} = await response.json();
+  if (draft || prerelease || !/^v[0-9]+[.][0-9]+[.][0-9]+$/.test(tag) || !Array.isArray(assets)) return;
+
+  const releases = 'https://github.com/' + repository + '/releases';
+  const name = 'MacManager-' + tag + '-macOS-universal.zip';
+  const ready = file => assets.some(asset => asset.state === 'uploaded' && asset.name === file);
+  if (!ready(name) || !ready(name + '.sha256')) return;
+
+  $('#version').textContent = tag;
+  $('#notes').href = releases + '/tag/' + tag;
+  for (const button of document.querySelectorAll('a.cta')) {
+    button.href = releases + '/download/' + tag + '/' + name;
+  }
+}
+loadRelease().catch(() => {}); // Keep the working HTML fallback on network errors.
+
+fetch(api, options)
   .then(response=>response.ok?response.json():null)
   .then(repo=>{
     if (!Number.isInteger(repo?.stargazers_count)) return;
