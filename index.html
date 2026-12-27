@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MacManager — A native task manager for macOS</title>
+<meta name="description" content="See which apps are using CPU, RAM, disk, network and GPU on your Mac. Compare processes, investigate slowdowns and inspect individual simulators.">
+<link rel="icon" href="assets/icon.png">
+<link rel="stylesheet" href="style.css">
+<script defer src="site.js"></script>
+</head>
+<body>
+<svg aria-hidden="true" width="0" height="0" style="position:absolute">
+<symbol id="git" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .6a11.7 11.7 0 0 0-3.7 22.8c.6.1.8-.2.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1.1 1.8 2.8 1.3 3.5 1 .1-.7.4-1.2.7-1.5-2.6-.3-5.4-1.3-5.4-5.8 0-1.3.5-2.4 1.3-3.2-.1-.3-.6-1.6.1-3.2 0 0 1-.3 3.3 1.2a11 11 0 0 1 6 0C17.5 5 18.5 5.3 18.5 5.3c.7 1.6.2 2.9.1 3.2.8.8 1.3 1.9 1.3 3.2 0 4.5-2.8 5.5-5.4 5.8.4.4.8 1.1.8 2.2v3.1c0 .4.2.7.8.6A11.7 11.7 0 0 0 12 .6Z"/></symbol>
+<symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+</svg>
+<header>
+<a class="brand" href="./"><img src="assets/icon.png" width="43" height="43" alt="">MacManager</a>
+<nav aria-label="Main"><a href="#tour">Tour</a><a href="#features">Features</a><a href="#install">Install</a></nav>
+<a class="github" href="https://github.com/daniaalnadir/MacManager"><svg><use href="#git"/></svg>GitHub <span id="stars" hidden><svg viewBox="0 0 24 24"><path d="m12 2 3 6.6 7.2.9-5.3 5 1.4 7.1-6.3-3.5-6.3 3.5 1.4-7.1-5.3-5 7.2-.9z"/></svg><span></span></span></a>
+</header>
+<main>
+<div class="sky" aria-hidden="true"><svg viewBox="0 0 1600 900" preserveAspectRatio="none" id="wave">
+<defs>
+<linearGradient id="silk"><stop stop-color="#6eeaff"/><stop offset=".23" stop-color="#1977ff"/><stop offset=".54" stop-color="#414aff"/><stop offset=".81" stop-color="#8055ff"/><stop offset="1" stop-color="#e4a4ff"/></linearGradient>
+</defs></svg></div>
+<section class="hero">
+<h1>Your Mac, at a glance.</h1>
+<p>See which apps are slowing you down. Track CPU, memory, disk, network and GPU in one native macOS task manager.</p>
+<a class="cta" href="https://github.com/daniaalnadir/MacManager#get-started"><svg><use href="#git"/></svg>Build from source</a>
+<small>macOS 14+ <b>·</b> Apple silicon &amp; Intel</small>
+</section>
+<section id="tour" aria-label="MacManager screenshot tour">
+<div id="views" role="group" aria-label="Choose a sample screen">
+<button aria-pressed="true" data-file="apps">Apps</button><button data-file="overview">Overview</button><button data-file="performance-default">Performance</button><button data-file="memory-default">Memory</button><button data-file="history-default">History</button><button data-file="diagnostics-default">Diagnostics</button>
+</div>
+<a class="screen" href="assets/apps.png" target="_blank" rel="noopener" aria-label="Open full-size sample screenshot in a new tab"><img id="preview" src="assets/apps.png" alt="Apps grouped by type and sorted by CPU with two iOS simulators" width="1280" height="772" fetchpriority="high"></a>
+<p class="caption" aria-live="polite">Compare apps, background processes and macOS processes. Expand each simulator separately.</p>
+</section>
+<section id="cpu">
+<div><h2>100% means<br>your whole Mac.</h2><p>On a 10-core Mac, one fully busy core uses 10% of total CPU capacity. Drag the slider to see how MacManager counts it.</p></div>
+<div class="demo"><div class="reading"><label for="cores" id="corelabel">4 of 10 cores busy</label><output for="cores">40%</output></div>
+<div id="bars" aria-hidden="true"></div>
+<input id="cores" type="range" min="0" max="10" value="4" aria-label="Number of fully busy cores out of ten">
+</div>
+</section>
+<section id="features"><h2>Find the slowdown.</h2>
+<div class="topics">
+<details open><summary>Apps and processes</summary><p>Sort inside three expanded groups or rank every task together in All Processes. Search by name or PID, pause updates and choose which columns to keep. Right-click to quit a task, force quit or shut down one simulator. Critical services are protected.</p></details>
+<details><summary>CPU, GPU and individual cores</summary><p>See each app’s share of the whole CPU. Add P-Cores and E-Cores columns to compare performance and efficiency cores. Performance charts show each core over time. Check unattributed CPU above the list and compare whole-Mac GPU activity with estimates for individual tasks on supported Apple silicon.</p></details>
+<details><summary>RAM and memory pressure</summary><p>See resident RAM, memory footprint, compressed memory and swap. Shared pages can appear in multiple processes. A red RAM cell flags a task above 90% of installed memory. Check memory pressure to see how well macOS is coping.</p></details>
+<details><summary>Disk and network traffic</summary><p>Sort by combined throughput to find busy tasks. Open a disk or network graph to separate reads from writes or downloads from uploads.</p></details>
+<details><summary>History and diagnostics</summary><p>Review five minutes, one hour or up to 24 hours of activity for the whole Mac, an app, a process or a simulator. Diagnostics highlights sustained load and memory pressure. History stays in memory and clears when you quit.</p></details>
+<details><summary>Menu bar and keyboard controls</summary><p>Press Shift–Command–M for live menu bar graphs or compact CPU mode. Closing the main window keeps monitoring active. Use Option–Command–L to select tasks and Option–Command–1 to sort by CPU.</p></details>
+<details><summary>Feedback and source code</summary><p>Review a draft in Feedback before posting a public GitHub issue. Process lists and monitoring history stay out of the draft. <a href="https://github.com/daniaalnadir/MacManager">Browse the source and build instructions</a>.</p></details>
+</div></section>
+<section id="install"><img src="assets/icon.png" alt="" width="90" height="90"><h2>Get MacManager.</h2>
+<p>Build the app with Xcode and Swift 6. Follow the instructions on GitHub to get started.</p>
+<a class="cta" href="https://github.com/daniaalnadir/MacManager#get-started"><svg><use href="#git"/></svg>Build from source</a>
+<small><a href="https://github.com/daniaalnadir/MacManager/releases">Check for releases</a></small>
+</section>
+</main>
+<footer><strong>MacManager</strong><a href="https://github.com/daniaalnadir/MacManager#readme">User guide</a><a href="https://github.com/daniaalnadir/MacManager/issues">Report an issue</a><a href="https://github.com/daniaalnadir/MacManager">GitHub</a></footer>
+</body></html>
