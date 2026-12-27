@@ -2,7 +2,7 @@
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>MacManager</string>
 <key>CFBundleName</key><string>MacManager</string>
-<key>CFBundleIdentifier</key><string>local.daniaal.MacManager</string>
+<key>CFBundleIdentifier</key><string>org.macmanager.MacManager</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>MacManagerPulse.icns</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
