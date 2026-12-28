@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 struct PressureBadge: View {
   let pressure: Pressure
@@ -55,7 +56,8 @@ struct SidePanel: View {
   }
 }
 
-@MainActor final class StatusController: NSObject, NSApplicationDelegate {
+@MainActor
+final class StatusController: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
   private var item: NSStatusItem?
   private let popover = NSPopover()
   private var monitor: Monitor?
@@ -64,6 +66,7 @@ struct SidePanel: View {
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
   func install(_ monitor: Monitor, showWindow: @escaping () -> Void) {
+    UNUserNotificationCenter.current().delegate = self
     self.showWindow = showWindow
     guard item == nil else { return }
     self.monitor = monitor
@@ -82,6 +85,24 @@ struct SidePanel: View {
           self?.showWindow?()
         }))
     update()
+  }
+
+  nonisolated func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    willPresent notification: UNNotification
+  ) async -> UNNotificationPresentationOptions {
+    [.banner, .list]
+  }
+
+  nonisolated func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    didReceive response: UNNotificationResponse
+  ) async {
+    await MainActor.run {
+      self.monitor?.inspection = nil
+      self.monitor?.page = .incidents
+      self.showWindow?()
+    }
   }
 
   @objc func toggle() {

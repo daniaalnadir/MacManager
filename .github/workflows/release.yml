@@ -55,6 +55,10 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
         run: ./scripts/notarize.sh
+      - name: Sign the update for Sparkle
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: bash scripts/appcast.sh
       - name: Publish the verified archive
         env:
           GH_TOKEN: ${{ github.token }}
@@ -64,6 +68,6 @@ jobs:
           cd .build/distribution
           archive="MacManager-$RELEASE_TAG-macOS-universal.zip"
           shasum -a 256 -c "$archive.sha256"
-          gh release create "$RELEASE_TAG" "$archive" "$archive.sha256" \
+          gh release create "$RELEASE_TAG" "$archive" "$archive.sha256" appcast.xml \
             --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
             --title "MacManager ${RELEASE_TAG#v}"

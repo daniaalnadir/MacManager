@@ -17,6 +17,10 @@ bin=$(swift build "${options[@]}" --show-bin-path)
 app="$bundle/Contents"
 mkdir -p "$app/MacOS" "$app/Resources"
 cp "$bin/MacManager" "$app/MacOS/"
+sparkle=.build/artifacts/sparkle/Sparkle
+mkdir -p "$app/Frameworks"
+ditto "$sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework" "$app/Frameworks/Sparkle.framework"
+cp "$sparkle/LICENSE" "$app/Resources/Sparkle-LICENSE"
 cp Info.plist "$app/"
 cp MacManager.icns "$app/Resources/MacManagerPulse.icns"
 if [[ ${1:-} == --universal ]]; then

@@ -19,6 +19,10 @@ open MacManager.app
 
 You can move the built app to Applications. Check [Releases](https://github.com/daniaalnadir/MacManager/releases) for packaged builds.
 
+## Updates
+
+Download [the latest release](https://github.com/daniaalnadir/MacManager/releases/latest), unzip it and move MacManager into Applications. If you have v1.0.0, install v1.1.0 manually once. Starting with v1.1.0, MacManager checks GitHub for signed updates through Sparkle. Use the **MacManager** menu to check now, disable automatic checks or opt into automatic installation.
+
 ## Find out what’s slowing down your Mac
 
 1. Open **Overview** to see live CPU, memory, disk, network and GPU activity. **Diagnostics** highlights sustained load and memory pressure.
@@ -34,6 +38,22 @@ You can move the built app to Applications. Check [Releases](https://github.com/
 ![MacManager Overview with resource charts, workload rankings and diagnostics](docs/overview.png)
 
 </details>
+
+## Inspect a task
+
+Double-click a task in **Apps** or **All Processes**, or right-click and choose **Inspect Process**. Switch between five minutes of CPU, RAM, disk, network and GPU readings. The inspector also shows the parent process, thread count, running time, footprint and executable path where available. For grouped apps, resource totals include helpers while process details refer to the main process.
+
+## Review incidents
+
+Open **Incidents** to see what was happening during a slowdown. Each record includes the time, what triggered it and a suggested next step. Resource alerts show the busiest measured workloads at detection time.
+
+- **Notify me** enables macOS notifications, limited to one every five minutes. Click a notification to open Incidents.
+- **Save locally** retains up to 100 incidents, including task names and readings, between launches. Turning it off removes the saved copy. **Clear Incidents** also clears the current list.
+- **Check for hangs** optionally checks whether the frontmost app responds every five seconds. It requires Accessibility access and reads only the app’s accessibility role. Three consecutive timeouts trigger a warning. A busy app can recover on its own.
+
+MacManager records whole-Mac CPU at or above 85% or GPU at or above 90% for 15 seconds, critical memory pressure for five seconds, or a workload using at least 50% of total CPU or 25% of installed RAM for 30 seconds.
+
+A **Memory growth** incident means a workload’s footprint increased in at least eight of ten 30-second intervals and grew by at least 256 MiB and 25% overall. Caches and legitimate workloads can also grow. Check whether usage falls when the work finishes.
 
 ## Customize the process list
 

@@ -145,3 +145,13 @@ void readCoreTypes(uint8_t *types, int capacity) {
     }
     IOObjectRelease(cpus);
 }
+
+int inspectTask(int pid, uint64_t start, char *path, int size, uint64_t *started, int *threads) {
+    struct proc_taskallinfo info;
+    if (!start || !matchesProcess(pid, start) ||
+        proc_pidinfo(pid, PROC_PIDTASKALLINFO, 0, &info, sizeof info) != sizeof info) return 0;
+    if (proc_pidpath(pid, path, size) <= 0) path[0] = 0;
+    *started = info.pbsd.pbi_start_tvsec;
+    *threads = info.ptinfo.pti_threadnum;
+    return matchesProcess(pid, start);
+}
