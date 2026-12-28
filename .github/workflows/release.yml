@@ -12,7 +12,8 @@ permissions:
 jobs:
   check:
     name: Test and build universal app
-    runs-on: macos-26
+    # Switch hosted pools on retry if GitHub cannot allocate a runner.
+    runs-on: ${{ github.run_attempt == 1 && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,7 +29,8 @@ jobs:
     name: Sign, notarize and publish
     if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: check
-    runs-on: macos-26
+    # Switch hosted pools on retry if GitHub cannot allocate a runner.
+    runs-on: ${{ github.run_attempt == 1 && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 60
     environment: release
     concurrency:
