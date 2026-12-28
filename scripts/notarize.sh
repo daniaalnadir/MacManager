@@ -51,7 +51,11 @@ security find-identity -v -p codesigning | grep -F "$identity" >/dev/null || {
   echo "::error::The imported signing identity is missing from the user keychain search list." >&2
   exit 1
 }
-codesign --force --options runtime --timestamp --sign "$identity" "$app"
+framework="$app/Contents/Frameworks/Sparkle.framework"
+helpers="$framework/Versions/B"
+for part in "$helpers"/XPCServices/*.xpc "$helpers/Autoupdate" "$helpers/Updater.app" "$framework" "$app"; do
+  codesign --force --options runtime --timestamp --sign "$identity" "$part"
+done
 codesign --verify --deep --strict --all-architectures "$app"
 ditto -c -k --keepParent "$app" "$work/submission.zip"
 auth=(--apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID")

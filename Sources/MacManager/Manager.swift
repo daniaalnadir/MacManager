@@ -1,7 +1,10 @@
+import Sparkle
 import Stats
 import SwiftUI
 
 @main struct Manager: App {
+  private let updates = SPUStandardUpdaterController(
+    startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
   @State private var monitor = Monitor()
   @NSApplicationDelegateAdaptor(StatusController.self) private var status
   @Environment(\.openWindow) private var openWindow
@@ -19,6 +22,25 @@ import SwiftUI
     .defaultSize(width: 1280, height: 800)
     .windowStyle(.hiddenTitleBar)
     .commands {
+      CommandGroup(after: .appInfo) {
+        Button("Check for Updates…") { updates.checkForUpdates(nil) }
+        Toggle(
+          "Automatically Check for Updates",
+          isOn: Binding(
+            get: { updates.updater.automaticallyChecksForUpdates },
+            set: {
+              if !$0 { updates.updater.automaticallyDownloadsUpdates = false }
+              updates.updater.automaticallyChecksForUpdates = $0
+            }))
+        Toggle(
+          "Automatically Install Updates",
+          isOn: Binding(
+            get: { updates.updater.automaticallyDownloadsUpdates },
+            set: {
+              if $0 { updates.updater.automaticallyChecksForUpdates = true }
+              updates.updater.automaticallyDownloadsUpdates = $0
+            }))
+      }
       CommandGroup(after: .windowArrangement) {
         Button("Show Menu Bar Monitor") { status.toggle() }.keyboardShortcut(
           "m", modifiers: [.command, .shift])
@@ -64,6 +86,7 @@ struct Dashboard: View {
           .background(Color(nsColor: .windowBackgroundColor))
       }
     }.frame(minWidth: 720, minHeight: 610)
+      .sheet(item: $monitor.inspection) { Inspector(monitor: monitor, inspection: $0) }
   }
 }
 
@@ -206,7 +229,7 @@ private struct MonitoringPage: View {
           .help(protection ?? "End the selected task")
         }
       }
-      if page != .history && page != .diagnostics {
+      if page != .history && page != .diagnostics && page != .incidents {
         HStack(spacing: 12) {
           ForEach(Metric.allCases) { m in
             Button {
@@ -300,6 +323,12 @@ private struct MonitoringPage: View {
                             scale: RowScale(sample, row: row), groups: groups, depth: depth
                           )
                           .equatable()
+                          .simultaneousGesture(
+                            TapGesture(count: 2).onEnded {
+                              monitor.inspection = Inspection(
+                                row, grouped: !all && apps[row.id.pid] != nil)
+                            }
+                          )
                           .onTapGesture {
                             tableFocused = true
                             selection = item.id
@@ -309,10 +338,18 @@ private struct MonitoringPage: View {
                             tableFocused = true
                             selection = item.id
                           }
+                          .accessibilityAction(named: "Inspect process") {
+                            monitor.inspection = Inspection(
+                              row, grouped: !all && apps[row.id.pid] != nil)
+                          }
                           .accessibilityAction(named: "View history") {
                             monitor.showHistory(.row(row, grouped: !all && apps[row.id.pid] != nil))
                           }
                           .contextMenu {
+                            Button("Inspect Process…") {
+                              monitor.inspection = Inspection(
+                                row, grouped: !all && apps[row.id.pid] != nil)
+                            }
                             Button("View History") {
                               monitor.showHistory(
                                 .row(row, grouped: !all && apps[row.id.pid] != nil))
@@ -403,6 +440,7 @@ private struct MonitoringPage: View {
         }
       } else {
         switch page {
+        case .incidents: IncidentPage(log: monitor.incidents)
         case .performance: Performance(history: monitor.coreHistory)
         case .history: HistoryPage(monitor: monitor)
         case .overview, .diagnostics, .memory: Insights(monitor: monitor, compact: width < 920)

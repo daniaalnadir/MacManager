@@ -7,6 +7,7 @@ enum SectionPage: String, CaseIterable, Identifiable {
   case performance = "Performance"
   case memory = "Memory"
   case history = "History"
+  case incidents = "Incidents"
   case diagnostics = "Diagnostics"
   case feedback = "Feedback"
   var id: Self { self }
@@ -19,6 +20,7 @@ enum SectionPage: String, CaseIterable, Identifiable {
     case .performance: "cpu"
     case .memory: "memorychip"
     case .history: "clock.arrow.circlepath"
+    case .incidents: "exclamationmark.bubble"
     case .diagnostics: "waveform.path.ecg"
     case .feedback: "bubble.left.and.bubble.right"
     }
@@ -96,6 +98,8 @@ struct LoadCheck {
   var history = [Metric: [Double?]]()
   var archive = ActivityArchive()
   var check = LoadCheck()
+  let incidents = IncidentLog()
+  var inspection: Inspection?
   var compact = UserDefaults.standard.bool(forKey: "compactMenu") {
     didSet { UserDefaults.standard.set(compact, forKey: "compactMenu") }
   }
@@ -107,6 +111,7 @@ struct LoadCheck {
   var paused = false {
     didSet {
       if paused {
+        incidents.interrupt()
         check = LoadCheck()
         archive.interrupt()
         Task { await sampler.stopNetwork() }
@@ -180,6 +185,15 @@ struct LoadCheck {
       history[m] = Array(((history[m] ?? []) + [m.value(next)]).suffix(60))
     }
     check.update(next, at: now)
+    if !paused {
+      incidents.update(next, groups: grouped, at: now)
+      if incidents.checkResponse {
+        let front = NSWorkspace.shared.frontmostApplication.flatMap {
+          next.rows[$0.processIdentifier]
+        }
+        incidents.checkFrontmost(front, at: now)
+      }
+    }
     archive.record(next, groups: activity, at: now)
   }
 
