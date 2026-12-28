@@ -1,14 +1,26 @@
 import SwiftUI
 
+// Direct bindings avoid Swift 6.3's crash converting isolated method references.
+extension IncidentLog {
+  fileprivate var notificationSetting: Bool {
+    get { notifications }
+    set { setNotifications(newValue) }
+  }
+  fileprivate var responseSetting: Bool {
+    get { checkResponse }
+    set { setResponse(newValue) }
+  }
+}
+
 struct IncidentPage: View {
   @Bindable var log: IncidentLog
   @State private var clearing = false
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack(spacing: 14) {
-        Toggle("Notify me", isOn: Binding(get: { log.notifications }, set: log.setNotifications))
+        Toggle("Notify me", isOn: $log.notificationSetting)
         Toggle(
-          "Check for hangs", isOn: Binding(get: { log.checkResponse }, set: log.setResponse)
+          "Check for hangs", isOn: $log.responseSetting
         )
         .help("Checks the frontmost app every five seconds. Requires Accessibility access.")
         Toggle("Save locally", isOn: $log.remember)
