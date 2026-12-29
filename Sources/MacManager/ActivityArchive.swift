@@ -129,24 +129,35 @@ struct ActivityArchive {
   func series(_ key: HistoryKey, metric: Metric, range: TimeRange) -> [HistoryPoint] {
     guard let latest else { return [] }
     // Fill the recent end of long ranges with higher-resolution readings.
-    var samples = [Snapshot]()
+    var tiers = [ArraySlice<Snapshot>]()
+    var cutoff = Date.distantFuture
+    var capacity = 1
     for tier in TimeRange.allCases where tier.rawValue <= range.rawValue {
-      let cutoff = samples.first?.date ?? .distantFuture
-      samples = (storage[tier] ?? []).filter { $0.date < cutoff } + samples
+      guard let samples = storage[tier], let first = samples.first, first.date < cutoff else {
+        continue
+      }
+      let prefix = samples.prefix { $0.date < cutoff }
+      tiers.append(prefix)
+      capacity += prefix.count
+      cutoff = first.date
     }
-    if samples.last?.date != latest.date { samples.append(latest) }
     var points = [HistoryPoint]()
+    points.reserveCapacity(capacity)
     var section = 0
     var previous: Int?
-    for sample in samples {
+    func append(_ sample: Snapshot) {
       guard let value = sample.reading(key)?.value(metric) else {
         previous = nil
-        continue
+        return
       }
       if sample.segment != previous { section += 1 }
       previous = sample.segment
       points.append(HistoryPoint(date: sample.date, value: value, segment: section))
     }
+    for tier in tiers.reversed() {
+      for sample in tier { append(sample) }
+    }
+    if tiers.first?.last?.date != latest.date { append(latest) }
     return points
   }
 }

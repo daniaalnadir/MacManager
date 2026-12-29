@@ -44,6 +44,62 @@ func refreshBenchmarks() async {
     }
     return n
   }
+  let ps = (1...1000).map {
+    "  0  \($0)  1  126:33.14 Wed Dec  2 21:30:25 2026   8192  service \($0)\n"
+  }.joined()
+  var counters = SystemCounters()
+  time("protected rows 1000") {
+    var frame = Sample()
+    counters.supplement(&frame, interval: 1, gpu: [:], output: ps)
+    return frame.rows.count
+  }
+  var descending = false
+  time("reverse name") {
+    descending.toggle()
+    return index.items(s.rows, query: "", column: nil, descending: descending, groups: groups).count
+  }
+  time("reverse CPU") {
+    descending.toggle()
+    return index.items(s.rows, query: "", column: .cpu, descending: descending, groups: groups)
+      .count
+  }
+  var tree = Sample(cpu: 50)
+  for i in Int32(2)...1001 {
+    tree.rows[i] = Row(
+      id: Identity(pid: i, start: 1), parent: i - 1, name: "Child", cpu: 0,
+      memory: 100, disk: Traffic(), network: Traffic())
+  }
+  tree.devices[2] = SimulatorDevice(name: "Sample", udid: "Example")
+  time("deep simulator 1000") { ActivityGroups(tree, names: [:]).devices.first?.rows.count ?? 0 }
+  var incident = IncidentDetector()
+  var second = 0
+  time("incident scan") {
+    second += 1
+    return incident.update(s, groups: grouped, at: Date(timeIntervalSince1970: Double(second)))
+      .count
+  }
+  let cache = VisibleListCache()
+  let stamp = Date()
+  time("same-sample CPU toggle") {
+    descending.toggle()
+    return cache.rows(
+      for: .init(
+        updated: stamp, page: .processes, query: "", column: .cpu,
+        descending: descending, open: [], overrides: [], locale: Locale.current)
+    ) {
+      index.items(s.rows, query: "", column: .cpu, descending: descending, groups: groups)
+    }.count
+  }
+  var load = s
+  load.cpu = 95
+  time("CPU incident with 3000 tasks") {
+    var d = IncidentDetector()
+    var count = 0
+    for t in [0, 5, 10, 15] {
+      count += d.update(load, groups: grouped, at: Date(timeIntervalSince1970: Double(t))).count
+    }
+    return count
+  }
   let base = Date(timeIntervalSince1970: 0)
   var archive = ActivityArchive()
   for i in 0...8640 {
@@ -51,6 +107,7 @@ func refreshBenchmarks() async {
     archive.record(
       f, groups: ActivityGroups(f, names: [:]), at: base.addingTimeInterval(Double(i * 10)))
   }
+  time("24h series") { archive.series(.mac, metric: .cpu, range: .day).count }
   let points = archive.series(.mac, metric: .cpu, range: .day)
   time("history 1000 pointer positions") {
     var n = 0
@@ -80,9 +137,9 @@ func refreshBenchmarks() async {
     return (n, Double(DispatchTime.now().uptimeNanoseconds - t) / 50e6)
   }
   print("BENCH desktop apps", desktop)
-  var clients = gpuClients()
+  var clients = gpuSnapshot().clients
   time("GPU snapshot") {
-    clients = gpuClients(previous: clients)
+    clients = gpuSnapshot(previous: clients).clients
     return clients.count
   }
 
@@ -99,5 +156,17 @@ func refreshBenchmarks() async {
     times.append(DispatchTime.now().uptimeNanoseconds - t)
   }
   print("BENCH live sample, group, sort", size, "tasks", Double(times.sorted()[15]) / 1e6, "ms")
+  times.removeAll()
+  for _ in 0..<15 {
+    let due = ContinuousClock.now.advanced(by: .milliseconds(35))
+    await sampler.prepareSnapshot()
+    try? await Task.sleep(until: due, clock: .continuous)
+    let t = DispatchTime.now().uptimeNanoseconds
+    let result = await sampler.groupedSample(names: [:])
+    checksum &+=
+      index.items(result.0.rows, query: "", column: .cpu, descending: true, groups: groups).count
+    times.append(DispatchTime.now().uptimeNanoseconds - t)
+  }
+  print("BENCH scheduled sample, group, sort", Double(times.sorted()[7]) / 1e6, "ms")
   print("BENCH checksum", checksum)
 }

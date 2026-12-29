@@ -50,20 +50,26 @@ struct IncidentDetector {
       if since[signal] == nil { since[signal] = now }
       return now.timeIntervalSince(since[signal] ?? now) >= delay && active.insert(signal).inserted
     }
+    // Several alerts may share the same top three. Scan only when triggered.
+    var summaries = [ProcessColumn: [String]]()
     func record(_ kind: Incident.Kind, _ detail: String, _ advice: String) {
-      // Use the disjoint workload groups so helpers and simulators are only counted once.
-      let ranked = groups.members.values.flatMap { $0 }.compactMap { row -> (String, Double)? in
-        let value: Double
+      let column: ProcessColumn =
         switch kind {
-        case .cpu: value = row.cpu
-        case .gpu: value = row.gpu ?? 0
-        case .growth: value = row.memory
-        default: value = row.resident ?? 0
+        case .cpu: .cpu
+        case .gpu: .gpu
+        case .growth: .memory
+        default: .resident
         }
-        return value > 0 ? (row.name, value) : nil
-      }.sorted { $0.1 > $1.1 }.prefix(3)
-      let top = ranked.map { name, value in
-        name + "  " + ([.cpu, .gpu].contains(kind) ? percent(value) : bytes(value, memory: true))
+      let top: [String]
+      if let cached = summaries[column] {
+        top = cached
+      } else {
+        let ranked = column.leaders(
+          inSections: Array(groups.members.values), groups: CoreGroups([]), limit: 3)
+        top = ranked.map { row, value in
+          row.name + "  " + (column.isMemory ? bytes(value, memory: true) : percent(value))
+        }
+        summaries[column] = top
       }
       events.append(
         Incident(
@@ -102,7 +108,7 @@ struct IncidentDetector {
         next[row.id] = values
         guard values.count == 11, let first = values.first,
           row.memory - first >= max(256 * 1024 * 1024, first * 0.25),
-          zip(values, values.dropFirst()).filter({ $1 > $0 }).count >= 8
+          zip(values, values.dropFirst()).lazy.filter({ $1 > $0 }).count >= 8
         else { continue }
         nextGrowing.insert(row.id)
         if !growing.contains(row.id) {

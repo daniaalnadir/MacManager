@@ -1,5 +1,4 @@
 import Foundation
-import IOKit
 import Stats
 
 let cores = ProcessInfo.processInfo.activeProcessorCount
@@ -60,27 +59,7 @@ func share(ticks: UInt64, elapsed: UInt64, processors: Int) -> Double {
   return min(100, Double(ticks) / Double(elapsed) * 100 / Double(processors))
 }
 
-func gpuLoad() -> Double? {
-  var iterator: io_iterator_t = 0
-  guard
-    IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &iterator)
-      == KERN_SUCCESS
-  else { return nil }
-  defer { IOObjectRelease(iterator) }
-  while case let service = IOIteratorNext(iterator), service != 0 {
-    defer { IOObjectRelease(service) }
-    if let stats = IORegistryEntryCreateCFProperty(
-      service, "PerformanceStatistics" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
-      as? [String: Any],
-      let load = stats["Device Utilization %"] as? NSNumber
-    {
-      return min(100, max(0, load.doubleValue))
-    }
-  }
-  return nil
-}
-
-private func decimal(_ digits: Slice<UnsafeBufferPointer<UInt8>>) -> UInt64? {
+func decimal(_ digits: Slice<UnsafeBufferPointer<UInt8>>) -> UInt64? {
   guard !digits.isEmpty else { return nil }
   var value: UInt64 = 0
   for c in digits {
@@ -141,7 +120,41 @@ actor Sampler {
   private var previous = [Identity: (UInt64, UInt64, Traffic)]()
   private var lastSystem = SystemUsage()
   private var network = NetworkFeed()
-  func stopNetwork() { network = NetworkFeed() }
+  private var pendingNetwork: NetworkRequest?
+  private var lastNetwork: ContinuousClock.Instant?
+  private var lastProtected: ContinuousClock.Instant?
+
+  private func interval(_ start: ContinuousClock.Instant, since previous: ContinuousClock.Instant?)
+    -> Double
+  {
+    guard let duration = previous?.duration(to: start).components else { return 0 }
+    return Double(duration.seconds) + Double(duration.attoseconds) / 1e18
+  }
+
+  // Start one bounded nettop process near the end of the idle interval.
+  // A forced refresh can consume it early. Never reuse a pre-sleep reading.
+  func prepareSnapshot() {
+    systemCounters.prepare()
+    if pendingNetwork == nil { pendingNetwork = NetworkRequest() }
+  }
+
+  func stopNetwork() {
+    systemCounters.cancel()
+    lastProtected = nil
+    pendingNetwork?.cancel()
+    pendingNetwork = nil
+    lastNetwork = nil
+    network = NetworkFeed()
+  }
+
+  private func networkRequest() -> NetworkRequest? {
+    defer { pendingNetwork = nil }
+    if let pendingNetwork {
+      if pendingNetwork.started.duration(to: .now) < .milliseconds(200) { return pendingNetwork }
+      pendingNetwork.cancel()
+    }
+    return NetworkRequest()
+  }
   private var missing = [Int32](repeating: 0, count: 4096)
   private var buffer = [Usage](repeating: Usage(), count: 4096)
 
@@ -152,7 +165,8 @@ actor Sampler {
   }
 
   func sample() -> Sample {
-    let request = NetworkRequest()
+    let request = networkRequest()
+    let gpu = GPURequest(previous: lastClients)
     let now = mach_absolute_time()
     var scale = mach_timebase_info_data_t()
     mach_timebase_info(&scale)
@@ -166,8 +180,9 @@ actor Sampler {
       count = processes(&buffer, Int32(buffer.count), &missing, &missingCount)
     }
     // Collect protected process counters while reading the GPU and building rows.
-    let protectedTasks = SystemCounters.request(missing.prefix(Int(missingCount)))
-    let clients = gpuClients(previous: lastClients)
+    let protectedTasks = systemCounters.take(missing.prefix(Int(missingCount)))
+    let snapshot = gpu.finish()
+    let clients = snapshot.clients
     let shares = gpuShares(clients, previous: lastClients, seconds: seconds)
     lastClients = clients
     let sys = systemUsage()
@@ -178,7 +193,7 @@ actor Sampler {
       cpu: lastTime > 0 && total > 0 ? busy * 100 / total : nil,
       wired: Double(sys.wired), compressed: Double(sys.compressed),
       swap: sys.swap == .max ? nil : Double(sys.swap),
-      memory: Double(sys.used), gpu: gpuLoad())
+      memory: Double(sys.used), gpu: snapshot.load)
     var current = [CoreTicks](repeating: CoreTicks(), count: ProcessInfo.processInfo.processorCount)
     let capacity = Int32(current.count)
     let n = readCoreTicks(&current, capacity)
@@ -189,7 +204,11 @@ actor Sampler {
     frame.rows.reserveCapacity(Int(count + missingCount))
     var next = [Identity: (UInt64, UInt64, Traffic)]()
     next.reserveCapacity(Int(count))
-    let net = network.rates(request?.finish(), seconds: seconds)
+    // Rate denominators use the network snapshot's own start time.
+    let networkTime = request?.started ?? .now
+    let networkSeconds = interval(networkTime, since: lastNetwork)
+    lastNetwork = networkTime
+    let net = network.rates(request?.finish(), seconds: networkSeconds)
     if net != nil { frame.network = Traffic() }
     for var u in buffer.prefix(Int(count)) {
       let id = Identity(pid: u.pid, start: u.start)
@@ -218,7 +237,11 @@ actor Sampler {
       if let sum = frame.network { frame.network = sum + row.network }
       frame.rows[u.pid] = row
     }
-    systemCounters.supplement(&frame, interval: seconds, gpu: shares, request: protectedTasks)
+    let protectedTime = protectedTasks?.started ?? .now
+    systemCounters.supplement(
+      &frame, interval: interval(protectedTime, since: lastProtected), gpu: shares,
+      request: protectedTasks)
+    lastProtected = protectedTime
     frame.devices = catalog.devices(in: frame.rows)
     lastTime = now
     previous = next

@@ -75,6 +75,39 @@ struct DeviceActivity: Identifiable {
   let containsHighRAM: Bool
 }
 
+// Cache both hits and misses for this sample. Mark each node before walking
+// its parent, so a cycle is a miss without allocating a visited set per row.
+private struct Ancestors {
+  private var resolved = [Int32: Int32]()
+  private var path = [Int32]()
+
+  mutating func owner(of pid: Int32, rows: [Int32: Row], root: (Int32) -> Bool) -> Int32? {
+    guard pid > 1 else { return nil }
+    if root(pid) { return pid }
+    if let cached = resolved[pid] { return cached == 0 ? nil : cached }
+    path.removeAll(keepingCapacity: true)
+    var current = pid
+    var owner: Int32 = 0
+    while current > 1 {
+      if let cached = resolved[current] {
+        owner = cached
+        break
+      }
+      resolved[current] = 0
+      path.append(current)
+      guard let parent = rows[current]?.parent else { break }
+      if root(parent) {
+        owner = parent
+        break
+      }
+      current = parent
+    }
+    guard owner != 0 else { return nil }
+    for node in path { resolved[node] = owner }
+    return owner
+  }
+}
+
 struct ActivityGroups {
   var members = [ActivityGroup: [Row]]()
   var devices = [DeviceActivity]()
@@ -86,32 +119,15 @@ struct ActivityGroups {
     let rows = sample.rows
     // Device ownership takes precedence over an app even for nested app helpers.
     var owners = [Int32: Int32]()
-    var seen = Set<Int32>()
     if !sample.devices.isEmpty {
+      var forest = Ancestors()
       for (pid, row) in rows {
-        if sample.devices[pid] != nil {
-          owners[pid] = pid
+        if let owner = forest.owner(of: pid, rows: rows, root: { sample.devices[$0] != nil }) {
+          owners[pid] = owner
           continue
         }
-        if sample.devices[row.parent] != nil {
-          owners[pid] = row.parent
-          continue
-        }
-        if row.parent > 1 {
-          var ancestor = row.parent
-          seen.removeAll(keepingCapacity: true)
-          while ancestor > 1 && seen.insert(ancestor).inserted {
-            guard let next = rows[ancestor]?.parent else { break }
-            if sample.devices[next] != nil {
-              owners[pid] = next
-              break
-            }
-            ancestor = next
-          }
-        }
-        if owners[pid] == nil
-          && (row.name.hasPrefix("SimMetalHost (") || row.name.hasPrefix("SimRenderServer ("))
-        {
+        // Name-only matches belong to the individual helper, not its descendants.
+        if row.name.hasPrefix("SimMetalHost (") || row.name.hasPrefix("SimRenderServer (") {
           let matches = sample.devices.filter { row.name.contains("(" + $0.value.name + ":") }
           if matches.count == 1 { owners[pid] = matches.first?.key }
         }
@@ -123,6 +139,7 @@ struct ActivityGroups {
       app.name = name
       apps[pid] = app
     }
+    var appAncestors = Ancestors()
     var byDevice = [Int32: [Row]]()
     var services = [Row]()
     var system = [Row]()
@@ -144,13 +161,7 @@ struct ActivityGroups {
         services.append(row)
         continue
       }
-      var parent = row.parent
-      seen.removeAll(keepingCapacity: true)
-      while parent > 1 && apps[parent] == nil && seen.insert(parent).inserted {
-        guard let next = rows[parent]?.parent else { break }
-        parent = next
-      }
-      if apps[parent] != nil {
+      if let parent = appAncestors.owner(of: row.parent, rows: rows, root: { apps[$0] != nil }) {
         apps[parent]?.include(row)
       } else {
         services.append(row)
@@ -239,7 +250,8 @@ extension ActivityGroups {
         let rows = members[group] ?? []
         if group == .apps && !devices.isEmpty {
           children = appItems(
-            rows, open: open, query: entire ? "" : query, searching: searching, overrides: overrides, index: index,
+            rows, open: open, query: entire ? "" : query, searching: searching,
+            overrides: overrides, index: index,
             order: order)
         } else {
           children = index.items(rows, in: key, query: entire ? "" : query, depth: 1, order: order)

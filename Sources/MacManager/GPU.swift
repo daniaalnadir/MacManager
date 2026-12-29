@@ -1,13 +1,37 @@
 import Foundation
 import IOKit
+import os
 
 struct GPUClient: Sendable {
   let pid: Int32
   let nanoseconds: UInt64
 }
 
-func gpuClients(previous: [UInt64: GPUClient] = [:]) -> [UInt64: GPUClient] {
-  var result = [UInt64: GPUClient]()
+// The GPU registry and libproc are independent. Keep the sampler actor
+// non-reentrant while both collect counters for the same interval.
+struct GPURequest {
+  private let done = DispatchGroup()
+  private let result = OSAllocatedUnfairLock(initialState: GPUSnapshot())
+  init(previous: [UInt64: GPUClient]) {
+    DispatchQueue.global(qos: .userInitiated).async(group: done) { [result] in
+      let snapshot = gpuSnapshot(previous: previous)
+      result.withLock { $0 = snapshot }
+    }
+  }
+  func finish() -> GPUSnapshot {
+    done.wait()
+    return result.withLock { $0 }
+  }
+}
+
+struct GPUSnapshot {
+  var clients = [UInt64: GPUClient]()
+  var load: Double?
+}
+
+func gpuSnapshot(previous: [UInt64: GPUClient] = [:]) -> GPUSnapshot {
+  var result = GPUSnapshot()
+  result.clients.reserveCapacity(previous.count)
   var services: io_iterator_t = 0
   guard
     IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &services)
@@ -16,6 +40,14 @@ func gpuClients(previous: [UInt64: GPUClient] = [:]) -> [UInt64: GPUClient] {
   defer { IOObjectRelease(services) }
   while case let service = IOIteratorNext(services), service != 0 {
     defer { IOObjectRelease(service) }
+    if result.load == nil,
+      let stats = IORegistryEntryCreateCFProperty(
+        service, "PerformanceStatistics" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+        as? NSDictionary,
+      let load = stats["Device Utilization %"] as? NSNumber
+    {
+      result.load = min(100, max(0, load.doubleValue))
+    }
     var children: io_iterator_t = 0
     guard IORegistryEntryGetChildIterator(service, kIOServicePlane, &children) == KERN_SUCCESS
     else { continue }
@@ -49,7 +81,7 @@ func gpuClients(previous: [UInt64: GPUClient] = [:]) -> [UInt64: GPUClient] {
           total = (total ?? 0) &+ value.uint64Value
         }
       }
-      if let total { result[id] = GPUClient(pid: pid, nanoseconds: total) }
+      if let total { result.clients[id] = GPUClient(pid: pid, nanoseconds: total) }
     }
   }
   return result
