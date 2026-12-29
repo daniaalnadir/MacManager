@@ -5,35 +5,37 @@ struct Insights: View {
   var compact = false
   private var sample: Sample { monitor.sample }
   private var activity: ActivityGroups { monitor.activity }
-  private var workloads: [Row] {
-    ActivityGroup.allCases.flatMap { activity.members[$0] ?? [] }
+  private func leaders(_ column: ProcessColumn, _ count: Int) -> [(Row, Double)] {
+    let sections = ActivityGroup.allCases.compactMap { activity.members[$0] }
+    return column.leaders(
+      inSections: sections, groups: CoreGroups(monitor.coreHistory.kinds), limit: count)
   }
 
   var body: some View {
-    let rows = workloads
     ScrollView {
       VStack(spacing: 16) {
         if sample.memory == 0 {
           ProgressView("Gathering the first readings…").frame(maxWidth: .infinity).padding(28)
         } else if monitor.page == .memory {
           memory
-          ranking("Largest resident workloads", rows: rows, column: .resident, count: 12)
+          ranking("Largest resident workloads", top: leaders(.resident, 12), column: .resident)
         } else {
           let stack =
             compact
             ? AnyLayout(VStackLayout(spacing: 16))
             : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
           if monitor.page == .overview {
-            summary(rows)
+            let cpu = leaders(.cpu, 5)
+            summary(cpu.first?.0)
             stack {
-              ranking("Top CPU workloads", rows: rows, column: .cpu, count: 5)
+              ranking("Top CPU workloads", top: cpu, column: .cpu)
               breakdown
             }
           } else {
             diagnosis
             stack {
-              ranking("Top CPU workloads", rows: rows, column: .cpu, count: 6)
-              ranking("Top GPU workloads", rows: rows, column: .gpu, count: 6)
+              ranking("Top CPU workloads", top: leaders(.cpu, 6), column: .cpu)
+              ranking("Top GPU workloads", top: leaders(.gpu, 6), column: .gpu)
             }
           }
         }
@@ -41,8 +43,7 @@ struct Insights: View {
     }
   }
 
-  private func summary(_ rows: [Row]) -> some View {
-    let top = rows.max { $0.cpu < $1.cpu }
+  private func summary(_ top: Row?) -> some View {
     let verdict =
       monitor.attention ? monitor.warningReasons.joined(separator: " · ") : monitor.loadSummary
     return HStack(spacing: 14) {
@@ -170,10 +171,7 @@ struct Insights: View {
       Button(action, action: perform).fixedSize()
     }
   }
-  private func ranking(_ title: String, rows: [Row], column: ProcessColumn, count: Int) -> some View
-  {
-    let groups = CoreGroups(monitor.coreHistory.kinds)
-    let top = column.leaders(in: rows, groups: groups, limit: count)
+  private func ranking(_ title: String, top: [(Row, Double)], column: ProcessColumn) -> some View {
     return VStack(alignment: .leading, spacing: 14) {
       HStack {
         Text(title).font(.title3.bold())

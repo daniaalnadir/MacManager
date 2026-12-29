@@ -119,3 +119,112 @@ import Testing
   sample.network = nil
   #expect(RowScale(sample, row: row).network == nil)
 }
+
+@Test func protectedCountersKeepIdentityAndFullNames() throws {
+  var counters = SystemCounters()
+  func read(_ date: String, _ time: String, spaces: String = " ") throws -> Row {
+    let text = """
+        0   92   1  \(time)  Tue Dec\(spaces)2 12:29:15 \(date)  512   helper with café  \r
+        501 93 1 0:11.11 Tue Dec 2 12:29:15 2026 200 app
+        0 91 1 missing
+        0 999999999999999999999 1 1:00.23 Tue Dec 2 12:29:15 2026 100 invalid
+      """
+    var frame = Sample()
+    counters.supplement(&frame, interval: 2, gpu: [92: 4], output: text)
+    #expect(frame.rows.count == 1)
+    return try #require(frame.rows[92])
+  }
+  let first = try read("2025", "10:59.50")
+  let second = try read("2025", "11:01.50", spaces: "  ")
+  #expect(first.name == "helper with café")
+  #expect(first.limited && first.system && first.resident == 524288)
+  #expect(second.id == first.id)
+  #expect(second.cpu == 100 / Double(cores))
+  #expect(second.gpu == 4)
+  let replacement = try read("2026", "11:02.50")
+  #expect(replacement.id != first.id)
+  #expect(replacement.cpu == 0 && replacement.gpu == nil)
+}
+
+@Test func deepAncestrySeparatesDevicesHelpersAndCycles() {
+  var sample = Sample()
+  for pid in Int32(2)...1001 {
+    sample.rows[pid] = Row(
+      id: Identity(pid: pid, start: 1), parent: pid - 1, name: "Child", cpu: 0.01,
+      memory: 1, disk: Traffic(), network: Traffic())
+  }
+  for pid in [Int32(300), 700] {
+    sample.devices[pid] = SimulatorDevice(name: "Device", udid: String(pid))
+  }
+  let groups = ActivityGroups(sample, names: [2: "App", 303: "Nested"])
+  #expect(groups.members[.apps]?.first?.count == 298)
+  #expect(groups.devices.map(\.rows.count).sorted() == [302, 400])
+  sample.rows[2] = Row(
+    id: Identity(pid: 2, start: 1), parent: 299, name: "Cycle", cpu: 0,
+    memory: 1, disk: Traffic(), network: Traffic())
+  let cycled = ActivityGroups(sample, names: [:])
+  #expect(cycled.members[.background]?.count == 298)
+}
+
+@Test func repeatedSortsReuseOnlyTheCurrentSample() {
+  let cache = VisibleListCache()
+  var calls = 0
+  func toggle(_ reverse: Bool, _ time: Double = 0, query: String = "") {
+    _ = cache.rows(
+      for: .init(
+        updated: Date(timeIntervalSince1970: time), page: .apps, query: query,
+        column: .cpu, descending: reverse, open: ActivityGroups.initiallyOpen, overrides: [],
+        locale: .current)
+    ) {
+      calls += 1
+      return []
+    }
+  }
+  toggle(true)
+  toggle(false)
+  toggle(true)
+  toggle(false)
+  #expect(calls == 2)
+  toggle(true, 1)
+  toggle(false, 1)
+  toggle(true, 1, query: "new")
+  toggle(false, 1, query: "new")
+  #expect(calls == 6)
+}
+
+@Test func snapshotCancellationResetsNetworkBaseline() async throws {
+  let sampler = Sampler()
+  _ = await sampler.sample()
+  await sampler.prepareSnapshot()
+  await sampler.stopNetwork()
+  let resumed = await sampler.sample()
+  #expect(resumed.network == nil)
+  #expect(resumed.rows[getpid()] != nil)
+}
+
+@Test func protectedPrefetchRejectsChangedMembership() {
+  var counters = SystemCounters()
+  for _ in 0..<2 { _ = counters.take([1])?.finish() }
+  counters.prepare()
+  #expect(counters.take([]) == nil)
+}
+
+@Test func nameSortKeepsPIDTiesAcrossChurn() {
+  let index = ProcessIndex()
+  var rows = [Int32: Row]()
+  for i in Int32(2)...5 {
+    rows[i] = Row(
+      id: Identity(pid: i, start: 1), parent: 1, name: i == 5 ? "B" : "a", cpu: 0, memory: 0,
+      disk: Traffic(), network: Traffic())
+  }
+  func ids() -> [Int32] {
+    index.items(rows, query: "", column: nil, descending: true, groups: CoreGroups([])).compactMap {
+      $0.row?.id.pid
+    }
+  }
+  #expect(ids() == [5, 2, 3, 4])
+  rows[3]?.name = "Z"
+  #expect(ids() == [3, 5, 2, 4])
+  rows[2] = nil
+  #expect(ids() == [3, 5, 4])
+}

@@ -40,30 +40,33 @@ final class ProcessIndex {
       }
       return query.digits && String(pid).contains(query.text)
     }
-    static func before(_ a: Self, _ b: Self, descending: Bool) -> Bool {
+    static func before(_ a: Self, _ b: Self) -> Bool {
       let comparison = a.name.localizedCaseInsensitiveCompare(b.name)
       if comparison == .orderedSame { return a.pid < b.pid }
-      return comparison == (descending ? .orderedDescending : .orderedAscending)
+      return comparison == .orderedAscending
     }
   }
 
   private var entries = [Entry]()
   private var known = Set<Int32>()
   private var query = ""
-  private var reverseNames = false
+  private var descendingIndices: [Int]?
   private var locale = Locale.current
 
-  private func update(_ rows: [Int32: Row], query: String, reverse: Bool) {
+  private func update(_ rows: [Int32: Row], query: String) {
     let current = Locale.current
-    let reorder = reverseNames != reverse || locale != current
+    let reorder = locale != current
     let refilter = self.query != query || locale != current
-    reverseNames = reverse
     locale = current
     self.query = query
+    let oldCount = entries.count
     entries.removeAll { entry in
       guard rows[entry.pid]?.name != entry.name else { return false }
       known.remove(entry.pid)
       return true
+    }
+    if reorder || oldCount != entries.count || entries.count != rows.count {
+      descendingIndices = nil
     }
     if !refilter && !reorder && entries.count == rows.count { return }
     let filter = Filter(query, locale: current)
@@ -83,7 +86,7 @@ final class ProcessIndex {
       var high = entries.count
       while low < high {
         let mid = (low + high) / 2
-        if Entry.before(entries[mid], entry, descending: reverse) {
+        if Entry.before(entries[mid], entry) {
           low = mid + 1
         } else {
           high = mid
@@ -91,31 +94,79 @@ final class ProcessIndex {
       }
       entries.insert(entry, at: low)
     }
-    if rebuild { entries.sort { Entry.before($0, $1, descending: reverse) } }
+    if rebuild { entries.sort(by: Entry.before) }
   }
 
   func items(
     _ rows: [Int32: Row], query: String, column: ProcessColumn?, descending: Bool,
     groups: CoreGroups, depth: Int = 0
   ) -> [ActivityItem] {
-    update(rows, query: query, reverse: column == nil && descending)
+    update(rows, query: query)
+    guard let column else {
+      var result = [ActivityItem]()
+      result.reserveCapacity(entries.count)
+      if descending {
+        // Reverse name groups, keeping PIDs ascending within each localized tie.
+        if descendingIndices == nil {
+          var order = [Int]()
+          order.reserveCapacity(entries.count)
+          var end = entries.count
+          while end > 0 {
+            var start = end - 1
+            while start > 0
+              && entries[start - 1].name.localizedCaseInsensitiveCompare(entries[end - 1].name)
+                == .orderedSame
+            {
+              start -= 1
+            }
+            order.append(contentsOf: start..<end)
+            end = start
+          }
+          descendingIndices = order
+        }
+        for i in descendingIndices ?? [] where entries[i].matches {
+          if let row = rows[entries[i].pid] { result.append(.process(row, depth)) }
+        }
+      } else {
+        for entry in entries where entry.matches {
+          if let row = rows[entry.pid] { result.append(.process(row, depth)) }
+        }
+      }
+      return result
+    }
     // Stable numeric sort preserves name and PID order on ties. Sort small keys,
     // avoiding full Row copies and repeated metric extraction in the comparator.
     var keys = [(pid: Int32, value: Double)]()
-    keys.reserveCapacity(entries.count)
-    let missing = descending ? -Double.infinity : Double.infinity
-    for entry in entries where entry.matches {
-      guard let row = rows[entry.pid] else { continue }
-      keys.append((entry.pid, column?.value(row, groups: groups) ?? missing))
+    // CPU values are nonnegative and most processes are idle. Keep the
+    // already-ordered idle PIDs out of the numeric sort entirely.
+    var idle = [Int32]()
+    if column == .cpu {
+      idle.reserveCapacity(entries.count)
+      for entry in entries where entry.matches {
+        guard let value = rows[entry.pid]?.cpu else { continue }
+        if value == 0 { idle.append(entry.pid) } else { keys.append((entry.pid, value)) }
+      }
+    } else {
+      keys.reserveCapacity(entries.count)
+      let missing = descending ? -Double.infinity : Double.infinity
+      for entry in entries where entry.matches {
+        guard let row = rows[entry.pid] else { continue }
+        keys.append((entry.pid, column.value(row, groups: groups) ?? missing))
+      }
     }
-    if column != nil {
-      keys.sort { descending ? $0.value > $1.value : $0.value < $1.value }
-    }
+    keys.sort { descending ? $0.value > $1.value : $0.value < $1.value }
     var result = [ActivityItem]()
-    result.reserveCapacity(keys.count)
+    result.reserveCapacity(keys.count + idle.count)
+    func addIdle() {
+      for pid in idle {
+        if let row = rows[pid] { result.append(.process(row, depth)) }
+      }
+    }
+    if !descending { addIdle() }
     for key in keys {
       if let row = rows[key.pid] { result.append(.process(row, depth)) }
     }
+    if descending { addIdle() }
     return result
   }
 }
@@ -125,16 +176,17 @@ final class ProcessIndex {
 final class OutlineIndex {
   private var indices = [ActivityItem.Key: ProcessIndex]()
   func retainDevices(_ devices: [DeviceActivity]) {
-    indices = indices.filter { key, _ in
-      guard case .device(let id) = key else { return true }
-      return devices.contains { $0.id == id }
+    guard !indices.isEmpty else { return }
+    let active = Set(devices.map(\.id))
+    for key in indices.keys {
+      if case .device(let id) = key, !active.contains(id) { indices[key] = nil }
     }
   }
   func items(_ rows: [Row], in key: ActivityItem.Key, query: String, depth: Int, order: TableOrder)
     -> [ActivityItem]
   {
     let index = indices[key] ?? ProcessIndex()
-    indices[key] = index
+    if indices[key] == nil { indices[key] = index }
     var byPID = [Int32: Row](minimumCapacity: rows.count)
     for row in rows { byPID[row.id.pid] = row }
     return index.items(
@@ -156,7 +208,7 @@ struct TableOrder {
 }
 
 /// A click, alert or sidebar toggle can redraw the dashboard without changing
-/// its rows. Hold only the current projection, never a second history of tasks.
+/// its rows. Keep at most two sort directions for the same visible snapshot.
 final class VisibleListCache {
   struct Key: Equatable {
     let updated: Date?
@@ -168,13 +220,22 @@ final class VisibleListCache {
     let overrides: Set<ActivityItem.Key>
     let locale: Locale
   }
-  private var key: Key?
-  private var items = [ActivityItem]()
+  private var current: (Key, [ActivityItem])?
+  private var opposite: (Key, [ActivityItem])?
   func rows(for next: Key, build: () -> [ActivityItem]) -> [ActivityItem] {
-    if next != key {
-      items = build()
-      key = next
+    if let current, current.0 == next { return current.1 }
+    if let opposite, opposite.0 == next { return opposite.1 }
+    if let current, current.0.updated == next.updated, current.0.page == next.page,
+      current.0.column == next.column, current.0.descending != next.descending,
+      current.0.query == next.query, current.0.open == next.open,
+      current.0.overrides == next.overrides, current.0.locale == next.locale
+    {
+      opposite = current
+    } else {
+      opposite = nil
     }
+    let items = build()
+    current = (next, items)
     return items
   }
 }

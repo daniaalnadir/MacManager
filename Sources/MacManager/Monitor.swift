@@ -148,7 +148,16 @@ struct LoadCheck {
     loop = Task { [weak self] in
       while !Task.isCancelled {
         if let self, !self.paused { await self.refresh() }
-        try? await Task.sleep(for: .seconds(1))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+        do {
+          try await Task.sleep(until: deadline - .milliseconds(35), clock: .continuous)
+          guard let self else { return }
+          if !self.paused { await self.sampler.prepareSnapshot() }
+          try await Task.sleep(until: deadline, clock: .continuous)
+        } catch {
+          await self?.sampler.stopNetwork()
+          return
+        }
       }
     }
   }

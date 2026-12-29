@@ -2,6 +2,7 @@ import Foundation
 
 // Ask ps only for accounting fields. Arguments are requested separately for launchd_sim.
 struct ProcessList {
+  let started = ContinuousClock.now
   private let process = Process()
   private let pipe = Pipe()
   init?(_ args: [String]) {
@@ -12,6 +13,11 @@ struct ProcessList {
     process.standardError = FileHandle.nullDevice
     do { try process.run() } catch { return nil }
   }
+  func cancel() {
+    if process.isRunning { process.terminate() }
+    try? pipe.fileHandleForReading.close()
+  }
+
   func finish() -> String {
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     // EOF completes the snapshot. Foundation reaps the child asynchronously.
@@ -21,6 +27,31 @@ struct ProcessList {
 
 struct SystemCounters {
   private var previous = [Identity: Double]()
+  private var lastPIDs = [Int32]()
+  private var pending: ProcessList?
+
+  mutating func prepare() {
+    if stable && pending == nil { pending = Self.request(lastPIDs[...]) }
+  }
+
+  mutating func cancel() {
+    pending?.cancel()
+    pending = nil
+  }
+
+  // Never insert a protected process that has exited or become readable.
+  // Avoid speculative queries during churn until two samples agree again.
+  private var stable = false
+  mutating func take(_ missing: ArraySlice<Int32>) -> ProcessList? {
+    stable = lastPIDs.elementsEqual(missing)
+    if !stable { lastPIDs = Array(missing) }
+    if let pending, stable, pending.started.duration(to: .now) < .milliseconds(200) {
+      self.pending = nil
+      return pending
+    }
+    cancel()
+    return Self.request(missing)
+  }
 
   static func duration(_ text: Substring) -> Double? {
     let parts = text.split(separator: ":")
@@ -45,27 +76,97 @@ struct SystemCounters {
       previous.removeAll()
       return
     }
-    var next = [Identity: Double]()
-    for line in output.split(separator: "\n") {
-      let fields = line.split(maxSplits: 10, whereSeparator: { $0 == " " || $0 == "\t" })
-      guard fields.count == 11, let uid = UInt32(fields[0]), uid < 500,
-        let pid = Int32(fields[1]), sample.rows[pid] == nil,
-        let parent = Int32(fields[2]), let time = Self.duration(fields[3])
-      else { continue }
-      // A stable start timestamp distinguishes reused PIDs. These rows are read-only.
-      let id = Identity(pid: pid, start: UInt64(bitPattern: Int64(fields[4...8].hashValue)))
-      next[id] = time
-      let name = fields[10].trimmingCharacters(in: .whitespaces)
-      var row = Row(
-        id: id, parent: parent, name: name, cpu: 0, memory: 0, disk: Traffic(), network: Traffic(),
-        system: true, limited: true, resident: Double(fields[9]).map { $0 * 1024 })
-      if let old = previous[id], time >= old, interval > 0 {
-        row.cpu = min(100, 100 * (time - old) / interval / Double(cores))
-        row.gpu = gpu[pid]
+    supplement(&sample, interval: interval, gpu: gpu, output: output)
+  }
+
+  mutating func supplement(
+    _ sample: inout Sample, interval: Double, gpu: [Int32: Double], output: String
+  ) {
+    var next = [Identity: Double](minimumCapacity: previous.count)
+    var output = output
+    output.withUTF8 { bytes in
+      var start = 0
+      while start < bytes.count {
+        var end = start
+        while end < bytes.count && bytes[end] != 10 { end += 1 }
+        var line = CounterLine(bytes: bytes[start..<end])
+        start = end + 1
+        guard let uid = line.number(), uid < 500,
+          let pid = line.number(), pid > 0, sample.rows[pid] == nil,
+          let parent = line.number(), let time = line.time(),
+          let stamp = line.startStamp()
+        else { continue }
+        let resident = decimal(line.field()).map { Double($0) * 1024 }
+        guard let name = line.name() else { continue }
+        let id = Identity(pid: pid, start: stamp)
+        next[id] = time
+        var row = Row(
+          id: id, parent: parent, name: name, cpu: 0, memory: 0, disk: Traffic(),
+          network: Traffic(),
+          system: true, limited: true, resident: resident)
+        if let old = previous[id], time >= old, interval > 0 {
+          row.cpu = min(100, 100 * (time - old) / interval / Double(cores))
+          row.gpu = gpu[pid]
+        }
+        sample.rows[pid] = row
       }
-      sample.rows[pid] = row
     }
     previous = next
+  }
+}
+
+// ps uses the C locale. Scan the fixed numeric prefix in place and decode
+// only the name, which can contain whitespace and non-ASCII characters.
+private struct CounterLine {
+  var bytes: Slice<UnsafeBufferPointer<UInt8>>
+
+  mutating func skipSpace() {
+    while let byte = bytes.first, byte == 32 || byte == 9 { bytes.removeFirst() }
+  }
+
+  mutating func field() -> Slice<UnsafeBufferPointer<UInt8>> {
+    skipSpace()
+    let start = bytes.startIndex
+    while let byte = bytes.first, byte != 32 && byte != 9 { bytes.removeFirst() }
+    return bytes.base[start..<bytes.startIndex]
+  }
+
+  mutating func number() -> Int32? {
+    guard let n = decimal(field()) else { return nil }
+    return Int32(exactly: n)
+  }
+
+  mutating func time() -> Double? {
+    let token = field()
+    guard let colon = token.firstIndex(of: 58), let minutes = decimal(token[..<colon]) else {
+      return nil
+    }
+    let seconds = token[(colon + 1)...]
+    // ps normally prints hundredths. Keep the general parser for other formats.
+    if seconds.count == 5, seconds[seconds.startIndex + 2] == 46,
+      let whole = decimal(seconds.prefix(2)), let fraction = decimal(seconds.suffix(2))
+    {
+      return Double(minutes) * 60 + Double(whole * 100 + fraction) / 100
+    }
+    return SystemCounters.duration(String(decoding: token, as: UTF8.self)[...])
+  }
+
+  mutating func startStamp() -> UInt64? {
+    // Hash the same five lstart fields on every sample, independent of padding.
+    var hash = Hasher()
+    for _ in 0..<5 {
+      let part = field()
+      guard !part.isEmpty else { return nil }
+      hash.combine(part.count)
+      hash.combine(bytes: UnsafeRawBufferPointer(UnsafeBufferPointer(rebasing: part)))
+    }
+    return UInt64(bitPattern: Int64(hash.finalize()))
+  }
+
+  mutating func name() -> String? {
+    skipSpace()
+    while let byte = bytes.last, byte == 32 || byte == 9 || byte == 13 { bytes.removeLast() }
+    return bytes.isEmpty ? nil : String(decoding: bytes, as: UTF8.self)
   }
 }
 

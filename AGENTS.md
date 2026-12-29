@@ -11,3 +11,7 @@
 
 - Include the temporary signing keychain in the runner’s user search list and verify identity discovery there before invoking codesign. Restore the previous list on exit.
 - Sign the final stapled ZIP for Sparkle, verify it against the app’s embedded public key and publish the signed appcast alongside the unchanged ZIP and checksum.
+
+# Performance checks
+
+- Measure scheduled refresh latency separately from an on-demand sample. Include helper startup in the latter and verify pause, resume and network availability after prefetch changes.
